@@ -216,3 +216,13 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+.env
+.env.local
+*.key
+node_modules/
+.next/
+dist/
+build/
+chroma_db/
+*.index
+.DS_Store
