@@ -1,0 +1,40 @@
+from typing import Optional
+from datetime import datetime, timezone
+from sqlmodel import SQLModel, Field, create_engine, Session
+
+def utc_now():
+    return datetime.now(timezone.utc)
+
+class Helper(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    helper_id: str = Field(unique=True, index=True)
+    name: str
+    credential_type: str
+    credential_number: str
+    specialty: str
+    languages: str
+    status: str = "pending"
+
+class FlaggedMessage(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    helper_id: str
+    session_id: str
+    message: str
+    explanation: str
+    created_at: datetime = Field(default_factory=utc_now)
+
+class Feedback(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    helper_id: str
+    session_id: str
+    rating: int
+    comment: Optional[str] = None
+    created_at: datetime = Field(default_factory=utc_now)
+
+engine = create_engine("sqlite:///sahara.db")
+
+def init_db():
+    SQLModel.metadata.create_all(engine)
+
+def get_session():
+    return Session(engine)

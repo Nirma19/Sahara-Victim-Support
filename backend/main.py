@@ -4,14 +4,16 @@ import uuid
 import json
 import logging
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, UploadFile, Form
+from fastapi import FastAPI, File, UploadFile, Form, HTTPException
 from pydantic import BaseModel
+from sqlmodel import select
 from google import genai
 from google.genai import errors, types
 from retrieval import retrieve
 from risk_classifier import check_risk
 from draft_intent import wants_draft
 from misuse_guard import handle_intent
+from database import init_db, get_session, Helper, FlaggedMessage, Feedback
 
 load_dotenv()
 client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
@@ -21,14 +23,14 @@ logger = logging.getLogger("sahara")
 
 app = FastAPI()
 
+@app.on_event("startup")
+def on_startup():
+    init_db()
+
 EMERGENCY_BANNER = (
     "Warning: If you are in immediate danger, please call 112 (Emergency) now. "
     "Women's Helpline: 181 or 14490. Cybercrime: 1930."
 )
-
-# In-memory flagged-message queue for admin review. A real deployment
-# would use a database table instead.
-FLAGGED_HELPER_MESSAGES = []
 
 RESPONSE_SCHEMA = {
     "type": "object",
@@ -84,7 +86,24 @@ class HelperMessageRequest(BaseModel):
     helper_id: str
     session_id: str
 
-def call_gemini_structured(prompt, schema):
+class HelperApplicationRequest(BaseModel):
+    name: str
+    credential_type: str
+    credential_number: str
+    specialty: str
+    languages: str
+
+class HelperReviewRequest(BaseModel):
+    helper_id: str
+    approve: bool
+
+class FeedbackRequest(BaseModel):
+    helper_id: str
+    session_id: str
+    rating: int
+    comment: str = None
+
+def call_gemini_structured(prompt, schema, temperature=0.2):
     for attempt in range(3):
         try:
             response = client.models.generate_content(
@@ -93,6 +112,7 @@ def call_gemini_structured(prompt, schema):
                 config=types.GenerateContentConfig(
                     response_mime_type="application/json",
                     response_schema=schema,
+                    temperature=temperature,
                 ),
             )
             return response.text
@@ -127,11 +147,8 @@ Latest message:
 """
 
 def check_claim(claim_text):
-    """Reusable claim-verification logic, shared by the manual tool
-    and the automatic helper-message monitor."""
     top_chunks = retrieve(claim_text)
     context = "\n\n".join(f"[Source: {c['source']}]\n{c['text']}" for c in top_chunks)
-
     prompt = f"""You are fact-checking a legal/procedural claim against reference
 material. Choose exactly one verdict:
 - "supported": the reference material confirms this claim
@@ -148,9 +165,9 @@ Reference material:
 Claim to check:
 {claim_text}
 """
-    raw = call_gemini_structured(prompt, CLAIM_SCHEMA)
+    raw = call_gemini_structured(prompt, CLAIM_SCHEMA, temperature=0)
     if raw is None:
-        return {"verdict": "not_covered", "explanation": "Check unavailable right now.",
+        return {"verdict": "check_failed", "explanation": "Verification service unavailable -- retry before trusting this message.",
                 "sources": [c["source"] for c in top_chunks]}
     parsed = parse_json(raw, {"verdict": "not_covered", "explanation": raw or ""})
     return {
@@ -210,37 +227,129 @@ def chat(request: ChatRequest):
 def verify_claim(request: ClaimRequest):
     return check_claim(request.claim)
 
+@app.post("/api/helper/apply")
+def apply_as_helper(request: HelperApplicationRequest):
+    helper_id = str(uuid.uuid4())
+    with get_session() as session:
+        helper = Helper(
+            helper_id=helper_id,
+            name=request.name,
+            credential_type=request.credential_type,
+            credential_number=request.credential_number,
+            specialty=request.specialty,
+            languages=request.languages,
+            status="pending",
+        )
+        session.add(helper)
+        session.commit()
+    logger.info(f"New helper application: {helper_id} ({request.specialty})")
+    return {"helper_id": helper_id, "status": "pending"}
+
+@app.get("/api/admin/pending-helpers")
+def get_pending_helpers():
+    with get_session() as session:
+        helpers = session.exec(select(Helper).where(Helper.status == "pending")).all()
+        return helpers
+
+@app.post("/api/admin/review-helper")
+def review_helper(request: HelperReviewRequest):
+    with get_session() as session:
+        helper = session.exec(select(Helper).where(Helper.helper_id == request.helper_id)).first()
+        if not helper:
+            raise HTTPException(status_code=404, detail="Helper not found")
+        helper.status = "verified" if request.approve else "rejected"
+        session.add(helper)
+        session.commit()
+        logger.info(f"Helper {request.helper_id} -> {helper.status}")
+        return {"helper_id": request.helper_id, "status": helper.status}
+
+def helper_rating_summary(session, helper_id):
+    feedback = session.exec(select(Feedback).where(Feedback.helper_id == helper_id)).all()
+    if not feedback:
+        return None, 0
+    avg = sum(f.rating for f in feedback) / len(feedback)
+    return round(avg, 1), len(feedback)
+
+@app.get("/api/helpers")
+def list_verified_helpers():
+    with get_session() as session:
+        helpers = session.exec(select(Helper).where(Helper.status == "verified")).all()
+        result = []
+        for h in helpers:
+            avg, total = helper_rating_summary(session, h.helper_id)
+            result.append({
+                "helper_id": h.helper_id,
+                "specialty": h.specialty,
+                "languages": h.languages,
+                "average_rating": avg,
+                "total_ratings": total,
+            })
+        return result
+
+@app.get("/api/helpers/suggest")
+def suggest_helpers(issue: str):
+    with get_session() as session:
+        helpers = session.exec(select(Helper).where(Helper.status == "verified")).all()
+        candidates = []
+        for h in helpers:
+            avg, total = helper_rating_summary(session, h.helper_id)
+            candidates.append({
+                "helper_id": h.helper_id, "specialty": h.specialty,
+                "languages": h.languages, "average_rating": avg or 0, "total_ratings": total,
+            })
+        candidates.sort(key=lambda c: c["average_rating"], reverse=True)
+        return candidates
+
 @app.post("/api/helper-message")
 def helper_message(request: HelperMessageRequest):
-    """A verified helper's message in an anonymous chat, automatically
-    checked against the knowledge base before being delivered."""
-    check = check_claim(request.message)
+    with get_session() as session:
+        helper = session.exec(select(Helper).where(Helper.helper_id == request.helper_id)).first()
+        if not helper or helper.status != "verified":
+            raise HTTPException(status_code=403, detail="This helper is not verified. Message blocked.")
 
-    delivered_message = request.message
-    flagged = check["verdict"] == "contradicted"
+        check = check_claim(request.message)
+        delivered_message = request.message
+        flagged = check["verdict"] in ("contradicted", "check_failed")
 
-    if flagged:
-        FLAGGED_HELPER_MESSAGES.append({
-            "helper_id": request.helper_id,
-            "session_id": request.session_id,
-            "message": request.message,
-            "explanation": check["explanation"],
-            "sources": check["sources"],
-        })
-        logger.warning(f"FLAGGED helper message from {request.helper_id}: {check['explanation']}")
-        delivered_message += ("\n\n[Note: part of this message may not match verified "
-                               "information. Please double-check with an official source.]")
+        if flagged:
+            flagged_entry = FlaggedMessage(
+                helper_id=request.helper_id,
+                session_id=request.session_id,
+                message=request.message,
+                explanation=check["explanation"],
+            )
+            session.add(flagged_entry)
+            session.commit()
+            logger.warning(f"FLAGGED helper message from {request.helper_id}: {check['explanation']}")
+            delivered_message += ("\n\n[Note: part of this message may not match verified "
+                                   "information. Please double-check with an official source.]")
 
-    return {
-        "message": delivered_message,
-        "flagged": flagged,
-        "verdict": check["verdict"],
-    }
+        return {"message": delivered_message, "flagged": flagged, "verdict": check["verdict"]}
 
 @app.get("/api/admin/flagged-messages")
 def get_flagged_messages():
-    """Admin-only view of flagged helper messages, for the trust & safety review queue."""
-    return {"flagged_messages": FLAGGED_HELPER_MESSAGES}
+    with get_session() as session:
+        return session.exec(select(FlaggedMessage)).all()
+
+@app.post("/api/helper-feedback")
+def submit_feedback(request: FeedbackRequest):
+    if not (1 <= request.rating <= 5):
+        raise HTTPException(status_code=400, detail="Rating must be between 1 and 5")
+    with get_session() as session:
+        feedback = Feedback(
+            helper_id=request.helper_id,
+            session_id=request.session_id,
+            rating=request.rating,
+            comment=request.comment,
+        )
+        session.add(feedback)
+        session.commit()
+    return {"status": "recorded"}
+
+@app.get("/api/admin/helper-feedback")
+def get_all_feedback():
+    with get_session() as session:
+        return session.exec(select(Feedback)).all()
 
 @app.post("/api/chat-with-image")
 async def chat_with_image(file: UploadFile = File(...), message: str = Form(""), session_id: str = Form("")):
