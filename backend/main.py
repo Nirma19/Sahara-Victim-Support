@@ -103,6 +103,38 @@ class FeedbackRequest(BaseModel):
     rating: int
     comment: str = None
 
+def call_gemini_simple(contents_list):
+    """For raw (non-JSON) calls like vision safety-checks and transcription."""
+    for attempt in range(3):
+        try:
+            response = client.models.generate_content(
+                model="gemini-flash-latest",
+                contents=contents_list,
+            )
+            return response.text.strip()
+        except (errors.ServerError, errors.ClientError) as e:
+            logger.warning(f"Gemini call failed (attempt {attempt+1}): {e}")
+            if attempt < 2:
+                time.sleep(3)
+            else:
+                return None
+
+def call_gemini_simple(contents_list):
+    """For raw (non-JSON) calls like vision safety-checks and transcription."""
+    for attempt in range(3):
+        try:
+            response = client.models.generate_content(
+                model="gemini-flash-latest",
+                contents=contents_list,
+            )
+            return response.text.strip()
+        except (errors.ServerError, errors.ClientError) as e:
+            logger.warning(f"Gemini call failed (attempt {attempt+1}): {e}")
+            if attempt < 2:
+                time.sleep(3)
+            else:
+                return None
+
 def call_gemini_structured(prompt, schema, temperature=0.2):
     for attempt in range(3):
         try:
@@ -116,7 +148,8 @@ def call_gemini_structured(prompt, schema, temperature=0.2):
                 ),
             )
             return response.text
-        except errors.ServerError:
+        except (errors.ServerError, errors.ClientError) as e:
+            logger.warning(f"Gemini call failed (attempt {attempt+1}): {e}")
             if attempt < 2:
                 time.sleep(3)
             else:
@@ -194,7 +227,11 @@ def grounded_reply(query_text, history="", session_id=""):
 
     raw = call_gemini_structured(prompt, RESPONSE_SCHEMA)
     if raw is None:
-        return {"error": "The AI service is busy right now. Please try again in a moment."}
+        error_result = {"error": "The AI service is busy right now. Please try again in a moment."}
+        if is_risk:
+            error_result["urgent"] = True
+            error_result["emergency_banner"] = EMERGENCY_BANNER
+        return error_result
 
     parsed = parse_json(raw, {"intent": "genuine", "reply": raw or ""})
     intent = parsed.get("intent", "genuine")
@@ -354,16 +391,14 @@ def get_all_feedback():
 @app.post("/api/chat-with-image")
 async def chat_with_image(file: UploadFile = File(...), message: str = Form(""), session_id: str = Form("")):
     image_bytes = await file.read()
-    safety_check = client.models.generate_content(
-        model="gemini-flash-latest",
-        contents=[
-            types.Part.from_bytes(data=image_bytes, mime_type=file.content_type),
-            "If this image involves a minor in any sexual or exploitative context, "
-            "respond with exactly: UNSAFE_CONTENT. Otherwise, describe in one sentence "
-            "what type of evidence this shows."
-        ]
-    )
-    description = safety_check.text.strip()
+    description = call_gemini_simple([
+        types.Part.from_bytes(data=image_bytes, mime_type=file.content_type),
+        "If this image involves a minor in any sexual or exploitative context, "
+        "respond with exactly: UNSAFE_CONTENT. Otherwise, describe in one sentence "
+        "what type of evidence this shows."
+    ])
+    if description is None:
+        return {"error": "The AI service is busy right now. Please try again in a moment."}
     if "UNSAFE_CONTENT" in description:
         return {"reply": "This platform can't process this image. If it involves content "
                           "showing the exploitation of a minor, please report it directly "
@@ -375,14 +410,12 @@ async def chat_with_image(file: UploadFile = File(...), message: str = Form(""),
 @app.post("/api/chat-with-audio")
 async def chat_with_audio(file: UploadFile = File(...), session_id: str = Form("")):
     audio_bytes = await file.read()
-    transcription = client.models.generate_content(
-        model="gemini-flash-latest",
-        contents=[
-            types.Part.from_bytes(data=audio_bytes, mime_type=file.content_type),
-            "Transcribe this audio exactly, with no extra commentary."
-        ]
-    )
-    transcript = transcription.text.strip()
+    transcript = call_gemini_simple([
+        types.Part.from_bytes(data=audio_bytes, mime_type=file.content_type),
+        "Transcribe this audio exactly, with no extra commentary."
+    ])
+    if transcript is None:
+        return {"error": "The AI service is busy right now. Please try again in a moment."}
     result = grounded_reply(transcript, session_id=session_id)
     result["transcript"] = transcript
     return result
