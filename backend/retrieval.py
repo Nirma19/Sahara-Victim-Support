@@ -1,8 +1,10 @@
 import os
 import json
+import time
 import numpy as np
 from dotenv import load_dotenv
 from google import genai
+from google.genai import errors
 
 load_dotenv()
 client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
@@ -14,12 +16,22 @@ def cosine_similarity(a, b):
     a, b = np.array(a), np.array(b)
     return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))
 
+def embed_with_retry(text):
+    for attempt in range(3):
+        try:
+            result = client.models.embed_content(
+                model="models/gemini-embedding-001",
+                contents=text
+            )
+            return result.embeddings[0].values
+        except (errors.ServerError, errors.ClientError) as e:
+            if attempt < 2:
+                time.sleep(3)
+            else:
+                raise
+
 def retrieve(query, top_k=4):
-    result = client.models.embed_content(
-        model="models/gemini-embedding-001",
-        contents=query
-    )
-    query_embedding = result.embeddings[0].values
+    query_embedding = embed_with_retry(query)
 
     scored = []
     for chunk in CHUNKS:
