@@ -6,6 +6,8 @@ DRAFT_KEYWORDS = [
     "fill that form", "fill the form", "fill this form", "fill form",
     "help me fill", "help fill", "how to fill", "how do i fill",
     "complete the form", "form kaise bharu", "form bhar",
+    "write it as a complaint", "write this as a complaint",
+    "draft it as a complaint", "as a complaint", "complaint banao",
 ]
 
 def wants_draft(text):
