@@ -31,7 +31,7 @@ class Feedback(SQLModel, table=True):
     comment: Optional[str] = None
     created_at: datetime = Field(default_factory=utc_now)
 
-engine = create_engine("sqlite:///sahara.db")
+engine = create_engine("sqlite:///sahara.db", connect_args={"check_same_thread": False})
 
 def init_db():
     SQLModel.metadata.create_all(engine)
