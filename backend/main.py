@@ -5,6 +5,7 @@ import json
 import logging
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, UploadFile, Form, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from sqlmodel import select
 from google import genai
@@ -23,14 +24,34 @@ logger = logging.getLogger("sahara")
 
 app = FastAPI()
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 @app.on_event("startup")
 def on_startup():
     init_db()
 
-EMERGENCY_BANNER = (
-    "Warning: If you are in immediate danger, please call 112 (Emergency) now. "
-    "Women's Helpline: 181 or 14490. Cybercrime: 1930."
-)
+CYBER_HINTS = ("upi", "fraud", "scam", "otp", "hacked", "phishing", "online",
+               "cyber", "bank", "transaction", "password", "morphed", "blackmail")
+VIOLENCE_HINTS = ("husband", "wife", "partner", "beat", "hit me", "hitting", "hurt",
+                  "slap", "punch", "abuse", "assault", "attack", "kill", "threat",
+                  "locked", "trapped", "bachao", "maar")
+
+def build_banner(text):
+    lowered = (text or "").lower()
+    is_cyber = any(h in lowered for h in CYBER_HINTS)
+    is_violence = any(h in lowered for h in VIOLENCE_HINTS)
+    parts = ["Warning: If you are in immediate danger, please call 112 (Emergency) now."]
+    if is_violence or not is_cyber:
+        parts.append("Women's Helpline: 181 or 14490.")
+    if is_cyber:
+        parts.append("Cybercrime helpline: 1930.")
+    return " ".join(parts)
 
 RESPONSE_SCHEMA = {
     "type": "object",
@@ -230,7 +251,7 @@ def grounded_reply(query_text, history="", session_id=""):
         error_result = {"error": "The AI service is busy right now. Please try again in a moment."}
         if is_risk:
             error_result["urgent"] = True
-            error_result["emergency_banner"] = EMERGENCY_BANNER
+            error_result["emergency_banner"] = build_banner(query_text)
         return error_result
 
     parsed = parse_json(raw, {"intent": "genuine", "reply": raw or ""})
@@ -243,13 +264,13 @@ def grounded_reply(query_text, history="", session_id=""):
         return {"reply": guard_message, "type": "warning", "session_id": session_id}
     if action == "pause":
         return {"reply": guard_message, "type": "paused", "session_id": session_id,
-                "emergency_banner": EMERGENCY_BANNER}
+                "emergency_banner": build_banner(query_text)}
 
     result = {"reply": parsed.get("reply", ""), "type": "draft" if is_draft else "answer",
               "sources": [c["source"] for c in top_chunks], "session_id": session_id}
     if is_risk:
         result["urgent"] = True
-        result["emergency_banner"] = EMERGENCY_BANNER
+        result["emergency_banner"] = build_banner(query_text)
     return result
 
 @app.get("/ping")
