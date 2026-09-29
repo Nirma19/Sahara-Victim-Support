@@ -1,0 +1,458 @@
+import React, { useState, useRef, useEffect } from 'react';
+import { Send, Mic, MicOff, Image, Paperclip, AlertTriangle, BookOpen, Sparkles, Loader2, Info } from 'lucide-react';
+
+export default function ChatScreen({ sessionId }) {
+  const [messages, setMessages] = useState([
+    {
+      id: 'welcome',
+      sender: 'ai',
+      text: 'Hello. I am Sahara AI Assistant. I can help answer legal questions regarding cybercrime, harassment, domestic violence, FIR filing, and evidence preservation. How can I assist you today?',
+      sources: [],
+      type: 'answer'
+    }
+  ]);
+  const [inputMessage, setInputMessage] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingTime, setRecordingTime] = useState(0);
+  const [imageFile, setImageFile] = useState(null);
+  const [imagePreview, setImagePreview] = useState(null);
+  const [urgentAlert, setUrgentAlert] = useState(null);
+
+  const mediaRecorderRef = useRef(null);
+  const audioChunksRef = useRef([]);
+  const timerRef = useRef(null);
+  const messagesEndRef = useRef(null);
+  const fileInputRef = useRef(null);
+
+  const scrollToBottom = () => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  useEffect(() => {
+    scrollToBottom();
+  }, [messages, loading]);
+
+  // Handle Image Selection
+  const handleImageChange = (e) => {
+    const file = e.target.files[0];
+    if (file) {
+      setImageFile(file);
+      setImagePreview(URL.createObjectURL(file));
+    }
+  };
+
+  const removeImage = () => {
+    setImageFile(null);
+    setImagePreview(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  // Handle Audio Recording
+  const startRecording = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaRecorderRef.current = new MediaRecorder(stream);
+      audioChunksRef.current = [];
+
+      mediaRecorderRef.current.ondataavailable = (event) => {
+        if (event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
+      };
+
+      mediaRecorderRef.current.onstop = async () => {
+        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+        await sendAudioMessage(audioBlob);
+        stream.getTracks().forEach(track => track.stop());
+      };
+
+      mediaRecorderRef.current.start();
+      setIsRecording(true);
+      setRecordingTime(0);
+      timerRef.current = setInterval(() => {
+        setRecordingTime((prev) => prev + 1);
+      }, 1000);
+    } catch (err) {
+      alert('Microphone access was denied or not supported by browser.');
+    }
+  };
+
+  const stopRecording = () => {
+    if (mediaRecorderRef.current && isRecording) {
+      mediaRecorderRef.current.stop();
+      setIsRecording(false);
+      clearInterval(timerRef.current);
+    }
+  };
+
+  // Send Text or Image Chat
+  const handleSend = async (customText = null) => {
+    const textToSend = customText || inputMessage;
+    if (!textToSend.trim() && !imageFile) return;
+
+    const userMsgId = Date.now().toString();
+    const newMsg = {
+      id: userMsgId,
+      sender: 'user',
+      text: textToSend,
+      image: imagePreview
+    };
+
+    setMessages((prev) => [...prev, newMsg]);
+    setInputMessage('');
+    const currentImage = imageFile;
+    removeImage();
+    setLoading(true);
+
+    try {
+      let resData;
+      if (currentImage) {
+        // Send to /api/chat-with-image
+        const formData = new FormData();
+        formData.append('file', currentImage);
+        formData.append('message', textToSend);
+        formData.append('session_id', sessionId);
+
+        const response = await fetch('/api/chat-with-image', {
+          method: 'POST',
+          body: formData,
+        });
+        resData = await response.json();
+      } else {
+        // Build conversation history
+        const convHistory = messages
+          .map((m) => `${m.sender === 'user' ? 'User' : 'Assistant'}: ${m.text}`)
+          .slice(-6)
+          .join('\n');
+
+        const response = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: textToSend,
+            conversation_history: convHistory,
+            session_id: sessionId,
+          }),
+        });
+        resData = await response.json();
+      }
+
+      if (resData.urgent || resData.emergency_banner) {
+        setUrgentAlert(resData.emergency_banner || "High-risk crisis detected. Please connect to emergency helplines.");
+      }
+
+      const aiMsg = {
+        id: (Date.now() + 1).toString(),
+        sender: 'ai',
+        text: resData.reply || resData.error || 'No response received.',
+        sources: resData.sources || [],
+        detected: resData.detected || null,
+        type: resData.type || 'answer'
+      };
+
+      setMessages((prev) => [...prev, aiMsg]);
+    } catch (err) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now().toString(),
+          sender: 'ai',
+          text: 'Error communicating with server. Please check connection and try again.',
+          sources: [],
+        },
+      ]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Send Audio File
+  const sendAudioMessage = async (audioBlob) => {
+    setLoading(true);
+    const audioMsgId = Date.now().toString();
+    setMessages((prev) => [
+      ...prev,
+      { id: audioMsgId, sender: 'user', text: '🎤 [Voice Audio Message Recorded]' }
+    ]);
+
+    try {
+      const formData = new FormData();
+      formData.append('file', audioBlob, 'recording.webm');
+      formData.append('session_id', sessionId);
+
+      const response = await fetch('/api/chat-with-audio', {
+        method: 'POST',
+        body: formData,
+      });
+      const resData = await response.json();
+
+      if (resData.urgent || resData.emergency_banner) {
+        setUrgentAlert(resData.emergency_banner || "High-risk crisis detected.");
+      }
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: (Date.now() + 1).toString(),
+          sender: 'ai',
+          text: resData.reply || resData.error || 'Audio processed.',
+          transcript: resData.transcript || null,
+          sources: resData.sources || [],
+          type: resData.type || 'answer'
+        }
+      ]);
+    } catch (err) {
+      setMessages((prev) => [
+        ...prev,
+        { id: Date.now().toString(), sender: 'ai', text: 'Failed to transcribe audio recording.' }
+      ]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: 'calc(100vh - 180px)', minHeight: '550px' }}>
+      {/* Urgent Warning Banner */}
+      {urgentAlert && (
+        <div 
+          style={{ 
+            background: 'linear-gradient(90deg, #e11d48 0%, #9f1239 100%)', 
+            color: '#ffffff', 
+            padding: '0.85rem 1.25rem', 
+            borderRadius: '12px', 
+            marginBottom: '1rem',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.75rem',
+            fontSize: '0.9rem',
+            fontWeight: '600'
+          }}
+        >
+          <AlertTriangle size={24} style={{ flexShrink: 0 }} />
+          <div>{urgentAlert}</div>
+        </div>
+      )}
+
+      {/* Messages Scroll Container */}
+      <div 
+        className="glass-card" 
+        style={{ 
+          flex: 1, 
+          padding: '1.25rem', 
+          overflowY: 'auto', 
+          display: 'flex', 
+          flexDirection: 'column', 
+          gap: '1rem',
+          borderRadius: '16px 16px 0 0',
+          borderBottom: 'none'
+        }}
+      >
+        {messages.map((msg) => (
+          <div 
+            key={msg.id} 
+            style={{ 
+              display: 'flex', 
+              flexDirection: 'column', 
+              alignItems: msg.sender === 'user' ? 'flex-end' : 'flex-start' 
+            }}
+          >
+            <div 
+              style={{ 
+                maxWidth: '82%', 
+                padding: '1rem 1.2rem', 
+                borderRadius: msg.sender === 'user' ? '18px 18px 4px 18px' : '18px 18px 18px 4px',
+                background: msg.sender === 'user' ? 'var(--accent-primary)' : 'rgba(255, 255, 255, 0.07)',
+                color: '#ffffff',
+                border: msg.sender === 'ai' ? '1px solid var(--border-subtle)' : 'none',
+                boxShadow: msg.sender === 'user' ? '0 4px 14px rgba(99, 102, 241, 0.3)' : 'none'
+              }}
+            >
+              {/* Image Preview inside user message */}
+              {msg.image && (
+                <img 
+                  src={msg.image} 
+                  alt="Attached evidence" 
+                  style={{ maxWidth: '100%', maxHeight: '200px', borderRadius: '8px', marginBottom: '0.5rem', display: 'block' }} 
+                />
+              )}
+
+              {/* Speech Transcript notice */}
+              {msg.transcript && (
+                <div style={{ fontSize: '0.8rem', color: '#94a3b8', fontStyle: 'italic', marginBottom: '0.5rem' }}>
+                  Transcript: "{msg.transcript}"
+                </div>
+              )}
+
+              {/* Detected Evidence Notice */}
+              {msg.detected && (
+                <div style={{ fontSize: '0.82rem', background: 'rgba(56, 189, 248, 0.15)', borderLeft: '3px solid #38bdf8', padding: '0.4rem 0.6rem', borderRadius: '4px', marginBottom: '0.5rem', color: '#e0f2fe' }}>
+                  📷 <strong>Evidence Analysis:</strong> {msg.detected}
+                </div>
+              )}
+
+              <p style={{ whiteSpace: 'pre-wrap', fontSize: '0.94rem', lineHeight: 1.5 }}>
+                {msg.text}
+              </p>
+
+              {/* Grounded Citation Sources */}
+              {msg.sources && msg.sources.length > 0 && (
+                <div style={{ marginTop: '0.75rem', paddingTop: '0.6rem', borderTop: '1px solid rgba(255, 255, 255, 0.1)', display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                  <BookOpen size={14} color="#a5b4fc" />
+                  <span style={{ fontSize: '0.75rem', color: '#a5b4fc', fontWeight: '600' }}>Sources:</span>
+                  {msg.sources.map((src, idx) => (
+                    <span key={idx} className="badge badge-indigo" style={{ fontSize: '0.7rem' }}>
+                      {src}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        ))}
+
+        {loading && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--text-secondary)', padding: '0.5rem' }}>
+            <Loader2 size={18} className="spin" style={{ animation: 'spin 1s linear infinite' }} />
+            <span style={{ fontSize: '0.88rem' }}>Sahara AI is processing verified guidance...</span>
+          </div>
+        )}
+        <div ref={messagesEndRef} />
+      </div>
+
+      {/* Starter Prompts */}
+      <div 
+        style={{ 
+          background: 'var(--bg-secondary)', 
+          padding: '0.5rem 1rem', 
+          borderLeft: '1px solid var(--border-subtle)',
+          borderRight: '1px solid var(--border-subtle)',
+          display: 'flex', 
+          alignItems: 'center', 
+          gap: '0.5rem', 
+          overflowX: 'auto',
+          whiteSpace: 'nowrap'
+        }}
+      >
+        <Sparkles size={16} color="var(--accent-primary)" style={{ flexShrink: 0 }} />
+        {[
+          'What are my rights for cyberstalking?',
+          'How do I file an online FIR?',
+          'What evidence is needed for fraud?'
+        ].map((prompt, i) => (
+          <button
+            key={i}
+            onClick={() => handleSend(prompt)}
+            style={{
+              background: 'rgba(255, 255, 255, 0.05)',
+              color: 'var(--text-secondary)',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: '9999px',
+              padding: '0.25rem 0.75rem',
+              fontSize: '0.78rem',
+              cursor: 'pointer',
+              flexShrink: 0
+            }}
+          >
+            {prompt}
+          </button>
+        ))}
+      </div>
+
+      {/* Image Preview bar before sending */}
+      {imagePreview && (
+        <div style={{ background: 'var(--bg-card)', padding: '0.5rem 1rem', borderLeft: '1px solid var(--border-subtle)', borderRight: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+          <img src={imagePreview} alt="Upload preview" style={{ width: 40, height: 40, objectFit: 'cover', borderRadius: 6 }} />
+          <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>Image attached for evidence safety check</span>
+          <button onClick={removeImage} style={{ background: 'none', border: 'none', color: '#f43f5e', cursor: 'pointer', marginLeft: 'auto', fontSize: '0.8rem' }}>Remove</button>
+        </div>
+      )}
+
+      {/* Input Bar */}
+      <div 
+        className="glass-card" 
+        style={{ 
+          padding: '0.75rem 1rem', 
+          borderRadius: '0 0 16px 16px',
+          display: 'flex',
+          alignItems: 'center',
+          gap: '0.75rem',
+          background: 'var(--bg-card)'
+        }}
+      >
+        {/* Hidden File Input */}
+        <input 
+          type="file" 
+          accept="image/*" 
+          ref={fileInputRef} 
+          onChange={handleImageChange} 
+          style={{ display: 'none' }} 
+        />
+
+        <button 
+          onClick={() => fileInputRef.current?.click()} 
+          style={{ background: 'transparent', border: 'none', color: imageFile ? 'var(--accent-primary)' : 'var(--text-muted)', cursor: 'pointer' }}
+          title="Attach image evidence"
+        >
+          <Paperclip size={20} />
+        </button>
+
+        {/* Audio Mic Button */}
+        <button
+          onClick={isRecording ? stopRecording : startRecording}
+          style={{
+            background: isRecording ? 'var(--accent-sos)' : 'transparent',
+            border: 'none',
+            color: isRecording ? '#ffffff' : 'var(--text-muted)',
+            borderRadius: '50%',
+            width: 36,
+            height: 36,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            cursor: 'pointer'
+          }}
+          title={isRecording ? "Stop recording" : "Record voice message"}
+        >
+          {isRecording ? <MicOff size={18} /> : <Mic size={20} />}
+        </button>
+
+        {isRecording && (
+          <span style={{ fontSize: '0.82rem', color: '#f43f5e', fontWeight: '600' }}>
+            Recording... {recordingTime}s (Tap mic to send)
+          </span>
+        )}
+
+        {!isRecording && (
+          <input
+            type="text"
+            placeholder="Type your legal or safety query here..."
+            value={inputMessage}
+            onChange={(e) => setInputMessage(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && handleSend()}
+            style={{
+              flex: 1,
+              background: 'var(--bg-input)',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: '24px',
+              padding: '0.65rem 1.1rem',
+              color: '#ffffff',
+              fontSize: '0.92rem',
+              outline: 'none'
+            }}
+          />
+        )}
+
+        <button
+          onClick={() => handleSend()}
+          disabled={loading || (!inputMessage.trim() && !imageFile)}
+          className="btn-primary"
+          style={{ borderRadius: '24px', padding: '0.65rem 1.1rem' }}
+        >
+          <Send size={18} />
+        </button>
+      </div>
+    </div>
+  );
+}
