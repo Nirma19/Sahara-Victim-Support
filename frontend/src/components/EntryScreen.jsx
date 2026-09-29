@@ -1,8 +1,15 @@
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { ShieldAlert, PhoneCall, MessageSquareText, FileCheck2, Users, AlertTriangle, ExternalLink, ShieldCheck, HeartHandshake, EyeOff } from 'lucide-react';
 
 export default function EntryScreen({ setActiveTab }) {
+  const navigate = useNavigate();
   const [showSosModal, setShowSosModal] = useState(false);
+
+  const handleNav = (path) => {
+    navigate(path);
+    if (setActiveTab) setActiveTab(path);
+  };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
@@ -70,7 +77,7 @@ export default function EntryScreen({ setActiveTab }) {
           <div 
             className="glass-card" 
             style={{ padding: '1.5rem', cursor: 'pointer', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}
-            onClick={() => setActiveTab('chat')}
+            onClick={() => handleNav('/chat')}
           >
             <div>
               <div style={{ width: 44, height: 44, borderRadius: '12px', background: 'rgba(99, 102, 241, 0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#818cf8', marginBottom: '1rem' }}>
@@ -90,7 +97,7 @@ export default function EntryScreen({ setActiveTab }) {
           <div 
             className="glass-card" 
             style={{ padding: '1.5rem', cursor: 'pointer', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}
-            onClick={() => setActiveTab('draft')}
+            onClick={() => handleNav('/draft')}
           >
             <div>
               <div style={{ width: 44, height: 44, borderRadius: '12px', background: 'rgba(16, 185, 129, 0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#34d399', marginBottom: '1rem' }}>
@@ -110,7 +117,7 @@ export default function EntryScreen({ setActiveTab }) {
           <div 
             className="glass-card" 
             style={{ padding: '1.5rem', cursor: 'pointer', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}
-            onClick={() => setActiveTab('directory')}
+            onClick={() => handleNav('/helpers')}
           >
             <div>
               <div style={{ width: 44, height: 44, borderRadius: '12px', background: 'rgba(245, 158, 11, 0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fbbf24', marginBottom: '1rem' }}>

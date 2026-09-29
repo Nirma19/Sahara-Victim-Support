@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Users, ShieldCheck, Star, Search, Filter, MessageCircle, Heart, Send, CheckCircle2, AlertTriangle, Loader2 } from 'lucide-react';
+import { Users, ShieldCheck, Star, Search, Filter, MessageCircle, Heart, CheckCircle2, AlertTriangle, Loader2, Info } from 'lucide-react';
 
 export default function HelperDirectoryScreen({ sessionId }) {
   const [helpers, setHelpers] = useState([]);
@@ -12,9 +12,6 @@ export default function HelperDirectoryScreen({ sessionId }) {
 
   // Contact Drawer state
   const [selectedHelper, setSelectedHelper] = useState(null);
-  const [messageText, setMessageText] = useState('');
-  const [sendingMsg, setSendingMsg] = useState(false);
-  const [msgResult, setMsgResult] = useState(null);
 
   // Rating Drawer state
   const [ratingHelper, setRatingHelper] = useState(null);
@@ -54,33 +51,6 @@ export default function HelperDirectoryScreen({ sessionId }) {
 
     return matchesSearch && matchesSpecialty && matchesLang;
   });
-
-  // Handle Send Helper Message
-  const handleSendMessage = async () => {
-    if (!messageText.trim() || !selectedHelper) return;
-    setSendingMsg(true);
-    setMsgResult(null);
-
-    try {
-      const res = await fetch('/api/helper-message', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          helper_id: selectedHelper.helper_id,
-          session_id: sessionId,
-          message: messageText,
-        }),
-      });
-
-      const data = await res.json();
-      setMsgResult(data);
-      setMessageText('');
-    } catch (err) {
-      setMsgResult({ message: 'Error sending message. Please try again.', flagged: false });
-    } finally {
-      setSendingMsg(false);
-    }
-  };
 
   // Handle Submit Rating Feedback
   const handleSubmitFeedback = async () => {
@@ -255,7 +225,7 @@ export default function HelperDirectoryScreen({ sessionId }) {
                   className="btn-primary"
                   style={{ flex: 1, padding: '0.55rem', fontSize: '0.84rem' }}
                 >
-                  <MessageCircle size={16} /> Contact
+                  <MessageCircle size={16} /> Contact (Coming Soon)
                 </button>
                 <button
                   onClick={() => setRatingHelper(h)}
@@ -271,7 +241,7 @@ export default function HelperDirectoryScreen({ sessionId }) {
         </div>
       )}
 
-      {/* Contact Drawer Modal */}
+      {/* Contact Notice Modal */}
       {selectedHelper && (
         <div 
           style={{ 
@@ -288,46 +258,36 @@ export default function HelperDirectoryScreen({ sessionId }) {
             padding: '1rem' 
           }}
         >
-          <div className="glass-card" style={{ maxWidth: '520px', width: '100%', padding: '1.75rem', background: '#131b2e' }}>
-            <h3 style={{ fontSize: '1.2rem', fontWeight: '700', color: '#ffffff', marginBottom: '0.3rem' }}>
-              Confidential Message to Specialist
+          <div className="glass-card" style={{ maxWidth: '480px', width: '100%', padding: '1.75rem', background: '#131b2e' }}>
+            <h3 style={{ fontSize: '1.2rem', fontWeight: '700', color: '#ffffff', marginBottom: '0.4rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <MessageCircle size={20} color="var(--accent-primary)" />
+              Contact Specialist
             </h3>
-            <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '1rem' }}>
-              Specialty: <strong>{selectedHelper.specialty}</strong> (ID: {selectedHelper.helper_id.substring(0, 8)})
+            <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '1.25rem' }}>
+              Specialty: <strong style={{ color: '#ffffff' }}>{selectedHelper.specialty}</strong> (ID: {selectedHelper.helper_id.substring(0, 8)})
             </p>
 
-            <textarea
-              rows={4}
-              placeholder="Write your message or inquiry here..."
-              value={messageText}
-              onChange={(e) => setMessageText(e.target.value)}
-              style={{
-                width: '100%',
-                background: 'var(--bg-input)',
-                border: '1px solid var(--border-subtle)',
-                borderRadius: '8px',
-                padding: '0.65rem',
-                color: '#ffffff',
-                fontSize: '0.9rem',
-                marginBottom: '1rem'
+            <div 
+              style={{ 
+                background: 'rgba(99, 102, 241, 0.12)', 
+                border: '1px solid rgba(99, 102, 241, 0.3)', 
+                borderRadius: '10px', 
+                padding: '1rem', 
+                marginBottom: '1.5rem',
+                fontSize: '0.88rem',
+                color: '#e2e8f0',
+                lineHeight: 1.55
               }}
-            />
-
-            {msgResult && (
-              <div style={{ background: msgResult.flagged ? 'rgba(245, 158, 11, 0.15)' : 'rgba(16, 185, 129, 0.15)', padding: '0.75rem', borderRadius: '8px', marginBottom: '1rem', fontSize: '0.85rem' }}>
-                <div style={{ fontWeight: '700', color: msgResult.flagged ? '#fbbf24' : '#34d399', marginBottom: '0.2rem' }}>
-                  {msgResult.flagged ? '⚠️ Message Note' : '✓ Response Received'}
-                </div>
-                {msgResult.message}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: '700', color: '#a5b4fc', marginBottom: '0.4rem' }}>
+                <Info size={18} /> Direct Messaging Notice
               </div>
-            )}
+              Direct messaging is not yet available. This helper has been reviewed and verified. Please describe your situation to the AI Assistant, which can route you to the right kind of support.
+            </div>
 
             <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
-              <button onClick={() => { setSelectedHelper(null); setMsgResult(null); }} className="btn-secondary">
+              <button onClick={() => setSelectedHelper(null)} className="btn-primary" style={{ padding: '0.55rem 1.25rem' }}>
                 Close
-              </button>
-              <button onClick={handleSendMessage} disabled={sendingMsg || !messageText.trim()} className="btn-primary">
-                {sendingMsg ? 'Sending...' : 'Send Message'}
               </button>
             </div>
           </div>

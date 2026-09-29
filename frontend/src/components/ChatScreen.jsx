@@ -212,6 +212,43 @@ export default function ChatScreen({ sessionId }) {
     }
   };
 
+  // Helper to format message text into distinct lines with spacing for numbered steps
+  const renderFormattedMessage = (text) => {
+    if (!text) return null;
+
+    // Convert inline numbered steps (e.g. "Intro text 1. Step one 2. Step two") into newlines
+    const normalized = text.replace(/([^\n])\s+(\d+[\.\)]\s+)/g, '$1\n$2');
+    const lines = normalized.split('\n');
+
+    return (
+      <div style={{ fontSize: '0.94rem', lineHeight: 1.5 }}>
+        {lines.map((line, idx) => {
+          const trimmed = line.trim();
+          if (!trimmed) {
+            return <div key={idx} style={{ height: '0.4rem' }} />;
+          }
+
+          const isNumberedStep = /^\d+[\.\)]\s/.test(trimmed);
+
+          return (
+            <div
+              key={idx}
+              style={{
+                marginTop: isNumberedStep ? '0.45rem' : '0rem',
+                marginBottom: isNumberedStep ? '0.45rem' : '0rem',
+                paddingLeft: isNumberedStep ? '0.2rem' : '0rem',
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word'
+              }}
+            >
+              {line}
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: 'calc(100vh - 180px)', minHeight: '550px' }}>
       {/* Urgent Warning Banner */}
@@ -292,16 +329,14 @@ export default function ChatScreen({ sessionId }) {
                 </div>
               )}
 
-              <p style={{ whiteSpace: 'pre-wrap', fontSize: '0.94rem', lineHeight: 1.5 }}>
-                {msg.text}
-              </p>
+              {renderFormattedMessage(msg.text)}
 
               {/* Grounded Citation Sources */}
               {msg.sources && msg.sources.length > 0 && (
                 <div style={{ marginTop: '0.75rem', paddingTop: '0.6rem', borderTop: '1px solid rgba(255, 255, 255, 0.1)', display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
                   <BookOpen size={14} color="#a5b4fc" />
                   <span style={{ fontSize: '0.75rem', color: '#a5b4fc', fontWeight: '600' }}>Sources:</span>
-                  {msg.sources.map((src, idx) => (
+                  {[...new Set(msg.sources)].map((src, idx) => (
                     <span key={idx} className="badge badge-indigo" style={{ fontSize: '0.7rem' }}>
                       {src}
                     </span>

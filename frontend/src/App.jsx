@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { Routes, Route, useNavigate, useLocation, Link } from 'react-router-dom';
 import { Shield, PhoneCall, ExternalLink, MessageSquareText, FileText, Users, AlertCircle, EyeOff } from 'lucide-react';
 import EntryScreen from './components/EntryScreen';
 import ChatScreen from './components/ChatScreen';
@@ -6,7 +7,8 @@ import DraftGeneratorScreen from './components/DraftGeneratorScreen';
 import HelperDirectoryScreen from './components/HelperDirectoryScreen';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState('entry');
+  const navigate = useNavigate();
+  const location = useLocation();
   const [sessionId, setSessionId] = useState('');
 
   useEffect(() => {
@@ -24,6 +26,8 @@ export default function App() {
     // Replace current location instantly
     window.location.replace('https://weather.com');
   };
+
+  const path = location.pathname;
 
   return (
     <div className="app-shell">
@@ -55,36 +59,36 @@ export default function App() {
       {/* 3. Main Navigation Header */}
       <nav className="nav-bar">
         <div className="nav-container">
-          <a href="#" className="brand-logo" onClick={() => setActiveTab('entry')}>
+          <Link to="/" className="brand-logo">
             <span>🛡️ Sahara</span>
             <span className="brand-badge">SUPPORT NETWORK</span>
-          </a>
+          </Link>
 
           <div className="nav-links">
             <button
-              onClick={() => setActiveTab('entry')}
-              className={`nav-tab ${activeTab === 'entry' ? 'active' : ''}`}
+              onClick={() => navigate('/')}
+              className={`nav-tab ${path === '/' ? 'active' : ''}`}
             >
               <AlertCircle size={18} /> Emergency SOS
             </button>
 
             <button
-              onClick={() => setActiveTab('chat')}
-              className={`nav-tab ${activeTab === 'chat' ? 'active' : ''}`}
+              onClick={() => navigate('/chat')}
+              className={`nav-tab ${path === '/chat' ? 'active' : ''}`}
             >
               <MessageSquareText size={18} /> AI Assistant
             </button>
 
             <button
-              onClick={() => setActiveTab('draft')}
-              className={`nav-tab ${activeTab === 'draft' ? 'active' : ''}`}
+              onClick={() => navigate('/draft')}
+              className={`nav-tab ${path === '/draft' ? 'active' : ''}`}
             >
               <FileText size={18} /> Complaint Generator
             </button>
 
             <button
-              onClick={() => setActiveTab('directory')}
-              className={`nav-tab ${activeTab === 'directory' ? 'active' : ''}`}
+              onClick={() => navigate('/helpers')}
+              className={`nav-tab ${path === '/helpers' || path === '/directory' ? 'active' : ''}`}
             >
               <Users size={18} /> Helper Directory
             </button>
@@ -94,10 +98,13 @@ export default function App() {
 
       {/* 4. Active Screen View */}
       <main className="main-content">
-        {activeTab === 'entry' && <EntryScreen setActiveTab={setActiveTab} />}
-        {activeTab === 'chat' && <ChatScreen sessionId={sessionId} />}
-        {activeTab === 'draft' && <DraftGeneratorScreen sessionId={sessionId} />}
-        {activeTab === 'directory' && <HelperDirectoryScreen sessionId={sessionId} />}
+        <Routes>
+          <Route path="/" element={<EntryScreen />} />
+          <Route path="/chat" element={<ChatScreen sessionId={sessionId} />} />
+          <Route path="/draft" element={<DraftGeneratorScreen sessionId={sessionId} />} />
+          <Route path="/helpers" element={<HelperDirectoryScreen sessionId={sessionId} />} />
+          <Route path="/directory" element={<HelperDirectoryScreen sessionId={sessionId} />} />
+        </Routes>
       </main>
 
       {/* 5. Minimal Discreet Footer */}
