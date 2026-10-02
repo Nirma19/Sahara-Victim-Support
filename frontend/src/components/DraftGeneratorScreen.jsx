@@ -9,6 +9,7 @@ export default function DraftGeneratorScreen({ sessionId }) {
   
   const [generating, setGenerating] = useState(false);
   const [draftText, setDraftText] = useState('');
+  const [isDraftType, setIsDraftType] = useState(false);
   const [copied, setCopied] = useState(false);
 
   // Claim verification state
@@ -24,12 +25,9 @@ export default function DraftGeneratorScreen({ sessionId }) {
 
     setGenerating(true);
     setDraftText('');
+    setIsDraftType(false);
 
-    const promptMessage = `Draft a formal legal complaint for ${incidentType}.
-Date/Location: ${dateLocation || 'Not specified'}
-Incident Narrative: ${narrative}
-Evidence available: ${evidenceList || 'None specified'}.
-Please output a formal ready-to-submit complaint draft following standard legal formatting guidelines with [BRACKETED] placeholders for any missing personal details.`;
+    const promptMessage = `Incident category: ${incidentType}. Date/time/location: ${dateLocation || 'Not specified'}. What happened: ${narrative}. Evidence available: ${evidenceList || 'None specified'}. Please write this as a formal complaint.`;
 
     try {
       const response = await fetch('/api/chat', {
@@ -43,25 +41,30 @@ Please output a formal ready-to-submit complaint draft following standard legal 
       });
 
       const data = await response.json();
-      if (data.reply) {
+      if (data.type === 'draft' && data.reply) {
         setDraftText(data.reply);
+        setIsDraftType(true);
       } else {
-        setDraftText('Could not generate draft. Please try again.');
+        setDraftText('Could not generate a formal draft, please add more detail and try again.');
+        setIsDraftType(false);
       }
     } catch (err) {
-      setDraftText('Error generating draft. Please check server connection.');
+      setDraftText('Could not generate a formal draft, please add more detail and try again.');
+      setIsDraftType(false);
     } finally {
       setGenerating(false);
     }
   };
 
   const handleCopyDraft = () => {
+    if (!isDraftType || !draftText) return;
     navigator.clipboard.writeText(draftText);
     setCopied(true);
     setTimeout(() => setCopied(false), 2500);
   };
 
   const handleDownloadDraft = () => {
+    if (!isDraftType || !draftText) return;
     const element = document.createElement('a');
     const file = new Blob([draftText], { type: 'text/plain' });
     element.href = URL.createObjectURL(file);
@@ -258,11 +261,31 @@ Please output a formal ready-to-submit complaint draft following standard legal 
 
             {draftText && (
               <div style={{ display: 'flex', gap: '0.5rem' }}>
-                <button onClick={handleCopyDraft} className="btn-secondary" style={{ padding: '0.4rem 0.75rem', fontSize: '0.8rem' }}>
+                <button 
+                  onClick={handleCopyDraft} 
+                  disabled={!isDraftType} 
+                  className="btn-secondary" 
+                  style={{ 
+                    padding: '0.4rem 0.75rem', 
+                    fontSize: '0.8rem',
+                    opacity: !isDraftType ? 0.5 : 1,
+                    cursor: !isDraftType ? 'not-allowed' : 'pointer'
+                  }}
+                >
                   {copied ? <CheckCircle2 size={14} color="#10b981" /> : <Copy size={14} />}
                   {copied ? 'Copied' : 'Copy'}
                 </button>
-                <button onClick={handleDownloadDraft} className="btn-secondary" style={{ padding: '0.4rem 0.75rem', fontSize: '0.8rem' }}>
+                <button 
+                  onClick={handleDownloadDraft} 
+                  disabled={!isDraftType} 
+                  className="btn-secondary" 
+                  style={{ 
+                    padding: '0.4rem 0.75rem', 
+                    fontSize: '0.8rem',
+                    opacity: !isDraftType ? 0.5 : 1,
+                    cursor: !isDraftType ? 'not-allowed' : 'pointer'
+                  }}
+                >
                   <Download size={14} /> Download TXT
                 </button>
               </div>
@@ -277,7 +300,7 @@ Please output a formal ready-to-submit complaint draft following standard legal 
               border: '1px solid var(--border-subtle)',
               borderRadius: '10px',
               padding: '1.25rem',
-              fontFamily: 'monospace',
+              fontFamily: isDraftType ? 'monospace' : 'inherit',
               fontSize: '0.88rem',
               color: '#f1f5f9',
               whiteSpace: 'pre-wrap',
@@ -285,7 +308,13 @@ Please output a formal ready-to-submit complaint draft following standard legal 
             }}
           >
             {draftText ? (
-              renderFormattedDraft(draftText)
+              isDraftType ? (
+                renderFormattedDraft(draftText)
+              ) : (
+                <span style={{ color: 'var(--text-secondary, #94a3b8)', fontStyle: 'italic' }}>
+                  {draftText}
+                </span>
+              )
             ) : (
               <span style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>
                 Your generated legal complaint draft will appear here once created. Fill in the incident narrative and click "Generate Formal Draft".
