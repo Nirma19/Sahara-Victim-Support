@@ -4,7 +4,7 @@ import uuid
 import json
 import logging
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, UploadFile, Form, HTTPException
+from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Header, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from sqlmodel import select
@@ -18,6 +18,12 @@ from database import init_db, get_session, Helper, FlaggedMessage, Feedback
 
 load_dotenv()
 client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+ADMIN_API_KEY = os.environ.get("ADMIN_API_KEY", "")
+
+def require_admin(x_admin_key: str = Header(None)):
+    if not ADMIN_API_KEY or x_admin_key != ADMIN_API_KEY:
+        raise HTTPException(status_code=401, detail="Invalid or missing admin key")
+    return True
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("sahara")
@@ -123,22 +129,6 @@ class FeedbackRequest(BaseModel):
     session_id: str
     rating: int
     comment: str = None
-
-def call_gemini_simple(contents_list):
-    """For raw (non-JSON) calls like vision safety-checks and transcription."""
-    for attempt in range(3):
-        try:
-            response = client.models.generate_content(
-                model="gemini-flash-latest",
-                contents=contents_list,
-            )
-            return response.text.strip()
-        except (errors.ServerError, errors.ClientError) as e:
-            logger.warning(f"Gemini call failed (attempt {attempt+1}): {e}")
-            if attempt < 2:
-                time.sleep(3)
-            else:
-                return None
 
 def call_gemini_simple(contents_list):
     """For raw (non-JSON) calls like vision safety-checks and transcription."""
@@ -304,13 +294,13 @@ def apply_as_helper(request: HelperApplicationRequest):
     return {"helper_id": helper_id, "status": "pending"}
 
 @app.get("/api/admin/pending-helpers")
-def get_pending_helpers():
+def get_pending_helpers(admin: bool = Depends(require_admin)):
     with get_session() as session:
         helpers = session.exec(select(Helper).where(Helper.status == "pending")).all()
         return helpers
 
 @app.post("/api/admin/review-helper")
-def review_helper(request: HelperReviewRequest):
+def review_helper(request: HelperReviewRequest, admin: bool = Depends(require_admin)):
     with get_session() as session:
         helper = session.exec(select(Helper).where(Helper.helper_id == request.helper_id)).first()
         if not helper:
@@ -385,7 +375,7 @@ def helper_message(request: HelperMessageRequest):
         return {"message": delivered_message, "flagged": flagged, "verdict": check["verdict"]}
 
 @app.get("/api/admin/flagged-messages")
-def get_flagged_messages():
+def get_flagged_messages(admin: bool = Depends(require_admin)):
     with get_session() as session:
         return session.exec(select(FlaggedMessage)).all()
 
@@ -405,7 +395,7 @@ def submit_feedback(request: FeedbackRequest):
     return {"status": "recorded"}
 
 @app.get("/api/admin/helper-feedback")
-def get_all_feedback():
+def get_all_feedback(admin: bool = Depends(require_admin)):
     with get_session() as session:
         return session.exec(select(Feedback)).all()
 
