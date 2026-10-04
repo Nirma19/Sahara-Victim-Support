@@ -379,6 +379,17 @@ def get_flagged_messages(admin: bool = Depends(require_admin)):
     with get_session() as session:
         return session.exec(select(FlaggedMessage)).all()
 
+@app.post("/api/admin/mark-reviewed")
+def mark_reviewed(flagged_id: int, admin: bool = Depends(require_admin)):
+    with get_session() as session:
+        entry = session.get(FlaggedMessage, flagged_id)
+        if not entry:
+            raise HTTPException(status_code=404, detail="Flagged message not found")
+        entry.reviewed = True
+        session.add(entry)
+        session.commit()
+        return {"id": flagged_id, "reviewed": True}
+
 @app.post("/api/helper-feedback")
 def submit_feedback(request: FeedbackRequest):
     if not (1 <= request.rating <= 5):

@@ -21,6 +21,7 @@ class FlaggedMessage(SQLModel, table=True):
     session_id: str
     message: str
     explanation: str
+    reviewed: bool = False
     created_at: datetime = Field(default_factory=utc_now)
 
 class Feedback(SQLModel, table=True):
