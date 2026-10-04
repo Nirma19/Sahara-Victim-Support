@@ -89,7 +89,7 @@ export default function HelperDirectoryScreen({ sessionId }) {
       <div className="glass-card" style={{ padding: '1.5rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.4rem' }}>
           <Users size={24} color="var(--accent-warning)" />
-          <h2 style={{ fontSize: '1.3rem', fontWeight: '800', color: '#ffffff' }}>
+          <h2 style={{ fontSize: '1.3rem', fontWeight: '800', color: 'var(--text-primary)' }}>
             Verified Helper Directory (Anonymized)
           </h2>
         </div>
@@ -113,7 +113,7 @@ export default function HelperDirectoryScreen({ sessionId }) {
                 border: '1px solid var(--border-subtle)',
                 borderRadius: '8px',
                 padding: '0.6rem 0.6rem 0.6rem 2.4rem',
-                color: '#ffffff',
+                color: 'var(--text-primary)',
                 fontSize: '0.88rem',
                 outline: 'none'
               }}
@@ -131,7 +131,7 @@ export default function HelperDirectoryScreen({ sessionId }) {
                 border: '1px solid var(--border-subtle)',
                 borderRadius: '8px',
                 padding: '0.6rem',
-                color: '#ffffff',
+                color: 'var(--text-primary)',
                 fontSize: '0.88rem',
                 outline: 'none'
               }}
@@ -155,7 +155,7 @@ export default function HelperDirectoryScreen({ sessionId }) {
                 border: '1px solid var(--border-subtle)',
                 borderRadius: '8px',
                 padding: '0.6rem',
-                color: '#ffffff',
+                color: 'var(--text-primary)',
                 fontSize: '0.88rem',
                 outline: 'none'
               }}
@@ -197,19 +197,19 @@ export default function HelperDirectoryScreen({ sessionId }) {
                 </div>
 
                 {/* Specialty */}
-                <h3 style={{ fontSize: '1.1rem', fontWeight: '700', color: '#ffffff', marginBottom: '0.4rem' }}>
+                <h3 style={{ fontSize: '1.1rem', fontWeight: '700', color: 'var(--text-primary)', marginBottom: '0.4rem' }}>
                   {h.specialty}
                 </h3>
 
                 {/* Languages */}
                 <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '0.85rem' }}>
-                  💬 Languages: <strong style={{ color: '#f1f5f9' }}>{h.languages}</strong>
+                  💬 Languages: <strong style={{ color: 'var(--text-primary)' }}>{h.languages}</strong>
                 </p>
 
                 {/* Ratings Star Display */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '1.25rem' }}>
                   <Star size={16} color="#fbbf24" fill="#fbbf24" />
-                  <span style={{ fontWeight: '700', color: '#ffffff', fontSize: '0.9rem' }}>
+                  <span style={{ fontWeight: '700', color: 'var(--text-primary)', fontSize: '0.9rem' }}>
                     {h.average_rating !== null ? h.average_rating : 'New'}
                   </span>
                   <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
@@ -250,7 +250,7 @@ export default function HelperDirectoryScreen({ sessionId }) {
             left: 0, 
             right: 0, 
             bottom: 0, 
-            background: 'rgba(0, 0, 0, 0.8)', 
+            background: 'rgba(0, 0, 0, 0.75)', 
             display: 'flex', 
             alignItems: 'center', 
             justifyContent: 'center', 
@@ -258,28 +258,28 @@ export default function HelperDirectoryScreen({ sessionId }) {
             padding: '1rem' 
           }}
         >
-          <div className="glass-card" style={{ maxWidth: '480px', width: '100%', padding: '1.75rem', background: '#131b2e' }}>
-            <h3 style={{ fontSize: '1.2rem', fontWeight: '700', color: '#ffffff', marginBottom: '0.4rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <div className="glass-card" style={{ maxWidth: '480px', width: '100%', padding: '1.75rem', background: 'var(--bg-card)' }}>
+            <h3 style={{ fontSize: '1.2rem', fontWeight: '700', color: 'var(--text-primary)', marginBottom: '0.4rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <MessageCircle size={20} color="var(--accent-primary)" />
               Contact Specialist
             </h3>
             <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '1.25rem' }}>
-              Specialty: <strong style={{ color: '#ffffff' }}>{selectedHelper.specialty}</strong> (ID: {selectedHelper.helper_id.substring(0, 8)})
+              Specialty: <strong style={{ color: 'var(--text-primary)' }}>{selectedHelper.specialty}</strong> (ID: {selectedHelper.helper_id.substring(0, 8)})
             </p>
 
             <div 
               style={{ 
-                background: 'rgba(99, 102, 241, 0.12)', 
-                border: '1px solid rgba(99, 102, 241, 0.3)', 
+                background: 'var(--bg-input)', 
+                border: '1px solid var(--border-subtle)', 
                 borderRadius: '10px', 
                 padding: '1rem', 
                 marginBottom: '1.5rem',
                 fontSize: '0.88rem',
-                color: '#e2e8f0',
+                color: 'var(--text-secondary)',
                 lineHeight: 1.55
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: '700', color: '#a5b4fc', marginBottom: '0.4rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: '700', color: 'var(--accent-primary)', marginBottom: '0.4rem' }}>
                 <Info size={18} /> Direct Messaging Notice
               </div>
               Direct messaging is not yet available. This helper has been reviewed and verified. Please describe your situation to the AI Assistant, which can route you to the right kind of support.
@@ -296,9 +296,9 @@ export default function HelperDirectoryScreen({ sessionId }) {
 
       {/* Rating Modal */}
       {ratingHelper && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 2000, padding: '1rem' }}>
-          <div className="glass-card" style={{ maxWidth: '440px', width: '100%', padding: '1.75rem', background: '#131b2e' }}>
-            <h3 style={{ fontSize: '1.15rem', fontWeight: '700', color: '#ffffff', marginBottom: '0.3rem' }}>
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 2000, padding: '1rem' }}>
+          <div className="glass-card" style={{ maxWidth: '440px', width: '100%', padding: '1.75rem', background: 'var(--bg-card)' }}>
+            <h3 style={{ fontSize: '1.15rem', fontWeight: '700', color: 'var(--text-primary)', marginBottom: '0.3rem' }}>
               Submit Counselor Rating
             </h3>
             <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '1rem' }}>
@@ -330,7 +330,7 @@ export default function HelperDirectoryScreen({ sessionId }) {
                   placeholder="Optional review feedback..."
                   value={ratingComment}
                   onChange={(e) => setRatingComment(e.target.value)}
-                  style={{ width: '100%', background: 'var(--bg-input)', border: '1px solid var(--border-subtle)', borderRadius: '8px', padding: '0.65rem', color: '#ffffff', fontSize: '0.88rem', marginBottom: '1rem' }}
+                  style={{ width: '100%', background: 'var(--bg-input)', border: '1px solid var(--border-subtle)', borderRadius: '8px', padding: '0.65rem', color: 'var(--text-primary)', fontSize: '0.88rem', marginBottom: '1rem' }}
                 />
 
                 <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>

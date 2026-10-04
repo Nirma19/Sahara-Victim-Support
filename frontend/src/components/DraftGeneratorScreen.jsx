@@ -129,7 +129,7 @@ export default function DraftGeneratorScreen({ sessionId }) {
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '1.5rem' }}>
       {/* Left Column: Form Controls */}
       <div className="glass-card" style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1.2rem' }}>
-        <h2 style={{ fontSize: '1.25rem', fontWeight: '700', color: '#ffffff', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+        <h2 style={{ fontSize: '1.25rem', fontWeight: '700', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
           <FileText size={22} color="var(--accent-primary)" />
           Complaint Draft Generator
         </h2>
@@ -150,7 +150,7 @@ export default function DraftGeneratorScreen({ sessionId }) {
               border: '1px solid var(--border-subtle)',
               borderRadius: '8px',
               padding: '0.65rem',
-              color: '#ffffff',
+              color: 'var(--text-primary)',
               fontSize: '0.9rem',
               outline: 'none'
             }}
@@ -178,7 +178,7 @@ export default function DraftGeneratorScreen({ sessionId }) {
               border: '1px solid var(--border-subtle)',
               borderRadius: '8px',
               padding: '0.65rem',
-              color: '#ffffff',
+              color: 'var(--text-primary)',
               fontSize: '0.9rem',
               outline: 'none'
             }}
@@ -200,7 +200,7 @@ export default function DraftGeneratorScreen({ sessionId }) {
               border: '1px solid var(--border-subtle)',
               borderRadius: '8px',
               padding: '0.65rem',
-              color: '#ffffff',
+              color: 'var(--text-primary)',
               fontSize: '0.9rem',
               outline: 'none',
               resize: 'vertical'
@@ -223,7 +223,7 @@ export default function DraftGeneratorScreen({ sessionId }) {
               border: '1px solid var(--border-subtle)',
               borderRadius: '8px',
               padding: '0.65rem',
-              color: '#ffffff',
+              color: 'var(--text-primary)',
               fontSize: '0.9rem',
               outline: 'none'
             }}
@@ -254,7 +254,7 @@ export default function DraftGeneratorScreen({ sessionId }) {
         {/* Draft Output Box */}
         <div className="glass-card" style={{ flex: 1, padding: '1.5rem', display: 'flex', flexDirection: 'column' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem' }}>
-            <h3 style={{ fontSize: '1.1rem', fontWeight: '700', color: '#ffffff', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+            <h3 style={{ fontSize: '1.1rem', fontWeight: '700', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
               <FileCheck size={20} color="var(--accent-success)" />
               Generated Complaint Preview
             </h3>
@@ -302,7 +302,7 @@ export default function DraftGeneratorScreen({ sessionId }) {
               padding: '1.25rem',
               fontFamily: isDraftType ? 'monospace' : 'inherit',
               fontSize: '0.88rem',
-              color: '#f1f5f9',
+              color: 'var(--text-primary)',
               whiteSpace: 'pre-wrap',
               overflowY: 'auto'
             }}
@@ -325,7 +325,7 @@ export default function DraftGeneratorScreen({ sessionId }) {
 
         {/* Fact-Checker Verification Section */}
         <div className="glass-card" style={{ padding: '1.25rem' }}>
-          <h4 style={{ fontSize: '0.98rem', fontWeight: '700', color: '#ffffff', marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+          <h4 style={{ fontSize: '0.98rem', fontWeight: '700', color: 'var(--text-primary)', marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
             <ShieldCheck size={18} color="var(--accent-primary)" />
             Verify Legal Fact / Procedure Claim
           </h4>
@@ -345,7 +345,7 @@ export default function DraftGeneratorScreen({ sessionId }) {
                 border: '1px solid var(--border-subtle)',
                 borderRadius: '6px',
                 padding: '0.5rem 0.8rem',
-                color: '#ffffff',
+                color: 'var(--text-primary)',
                 fontSize: '0.85rem'
               }}
             />
@@ -362,7 +362,7 @@ export default function DraftGeneratorScreen({ sessionId }) {
           {verificationResult && (
             <div 
               style={{ 
-                background: 'rgba(255, 255, 255, 0.04)', 
+                background: 'var(--bg-input)', 
                 border: '1px solid var(--border-subtle)', 
                 borderRadius: '8px', 
                 padding: '0.75rem',
@@ -370,7 +370,7 @@ export default function DraftGeneratorScreen({ sessionId }) {
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.4rem' }}>
-                <span style={{ fontWeight: '700', color: '#ffffff' }}>Verdict:</span>
+                <span style={{ fontWeight: '700', color: 'var(--text-primary)' }}>Verdict:</span>
                 {verificationResult.verdict === 'supported' && (
                   <span className="badge badge-emerald">✓ Verified & Supported</span>
                 )}

@@ -1,15 +1,31 @@
 import React, { useState, useEffect } from 'react';
 import { Routes, Route, useNavigate, useLocation, Link } from 'react-router-dom';
-import { Shield, PhoneCall, ExternalLink, MessageSquareText, FileText, Users, AlertCircle, EyeOff } from 'lucide-react';
+import { PhoneCall, ExternalLink, MessageSquareText, FileText, Users, AlertCircle, EyeOff } from 'lucide-react';
 import EntryScreen from './components/EntryScreen';
 import ChatScreen from './components/ChatScreen';
 import DraftGeneratorScreen from './components/DraftGeneratorScreen';
 import HelperDirectoryScreen from './components/HelperDirectoryScreen';
+import AdminDashboard from './components/AdminDashboard';
 
 export default function App() {
   const navigate = useNavigate();
   const location = useLocation();
   const [sessionId, setSessionId] = useState('');
+  const [theme, setTheme] = useState(() => localStorage.getItem('sahara_theme') || 'dark');
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('sahara_theme', theme);
+  }, [theme]);
+
+  useEffect(() => {
+    const storedTheme = localStorage.getItem('sahara_theme');
+    if (storedTheme && storedTheme !== theme) {
+      setTheme(storedTheme);
+    }
+  }, [location.pathname]);
+
+  const toggleTheme = () => setTheme(t => t === 'dark' ? 'light' : 'dark');
 
   useEffect(() => {
     // Generate persistent session ID for the user
@@ -28,6 +44,15 @@ export default function App() {
   };
 
   const path = location.pathname;
+
+  // Admin route – render completely outside the victim-facing shell
+  if (path === '/admin') {
+    return (
+      <Routes>
+        <Route path="/admin" element={<AdminDashboard />} />
+      </Routes>
+    );
+  }
 
   return (
     <div className="app-shell">
@@ -93,6 +118,15 @@ export default function App() {
               <Users size={18} /> Helper Directory
             </button>
           </div>
+
+          <button
+            id="theme-toggle-btn"
+            className="theme-toggle-btn"
+            onClick={toggleTheme}
+            title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+          >
+            {theme === 'dark' ? '🌙' : '☀️'}
+          </button>
         </div>
       </nav>
 
@@ -105,6 +139,7 @@ export default function App() {
           <Route path="/helpers" element={<HelperDirectoryScreen sessionId={sessionId} />} />
           <Route path="/directory" element={<HelperDirectoryScreen sessionId={sessionId} />} />
         </Routes>
+        {/* /admin is handled above, outside this shell */}
       </main>
 
       {/* 5. Minimal Discreet Footer */}

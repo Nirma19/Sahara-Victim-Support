@@ -17,6 +17,7 @@ export default function ChatScreen({ sessionId }) {
   const [recordingTime, setRecordingTime] = useState(0);
   const [imageFile, setImageFile] = useState(null);
   const [imagePreview, setImagePreview] = useState(null);
+  const [audioSaveBlob, setAudioSaveBlob] = useState(null); // held only for the optional "save" action
   const [urgentAlert, setUrgentAlert] = useState(null);
 
   const mediaRecorderRef = useRef(null);
@@ -48,6 +49,21 @@ export default function ChatScreen({ sessionId }) {
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
+  // ── Opt-in save helper ──────────────────────────────────────────────────────
+  // Creates a temporary Object URL, clicks an invisible anchor, then revokes it.
+  // Never called automatically — only on explicit button click.
+  const saveFileToDisk = (blobOrFile, suggestedName) => {
+    const url = URL.createObjectURL(blobOrFile);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = suggestedName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    // Revoke after a short delay so the browser has time to start the download
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  };
+
   // Handle Audio Recording
   const startRecording = async () => {
     try {
@@ -63,6 +79,8 @@ export default function ChatScreen({ sessionId }) {
 
       mediaRecorderRef.current.onstop = async () => {
         const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+        // Hold blob in state so user can optionally save it before/after sending
+        setAudioSaveBlob(audioBlob);
         await sendAudioMessage(audioBlob);
         stream.getTracks().forEach(track => track.stop());
       };
@@ -397,10 +415,47 @@ export default function ChatScreen({ sessionId }) {
 
       {/* Image Preview bar before sending */}
       {imagePreview && (
-        <div style={{ background: 'var(--bg-card)', padding: '0.5rem 1rem', borderLeft: '1px solid var(--border-subtle)', borderRight: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-          <img src={imagePreview} alt="Upload preview" style={{ width: 40, height: 40, objectFit: 'cover', borderRadius: 6 }} />
+        <div style={{ background: 'var(--bg-card)', padding: '0.65rem 1rem', borderLeft: '1px solid var(--border-subtle)', borderRight: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+          <img src={imagePreview} alt="Upload preview" style={{ width: 40, height: 40, objectFit: 'cover', borderRadius: 6, flexShrink: 0 }} />
           <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>Image attached for evidence safety check</span>
-          <button onClick={removeImage} style={{ background: 'none', border: 'none', color: '#f43f5e', cursor: 'pointer', marginLeft: 'auto', fontSize: '0.8rem' }}>Remove</button>
+
+          {/* Opt-in save — explicit only, never automatic */}
+          <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+            <button
+              onClick={() => saveFileToDisk(imageFile, imageFile.name || 'attached-image.png')}
+              className="chat-save-btn"
+              title="Download a local copy of this image"
+            >
+              ⬇ Save a copy to your device
+            </button>
+            <span className="chat-save-note">
+              Only save a copy if you're the only person with access to this device.
+            </span>
+            <button onClick={removeImage} style={{ background: 'none', border: 'none', color: '#f43f5e', cursor: 'pointer', fontSize: '0.8rem', whiteSpace: 'nowrap' }}>✕ Remove</button>
+          </div>
+        </div>
+      )}
+
+      {/* Audio save offer — shown after recording, cleared on dismiss or next recording */}
+      {audioSaveBlob && (
+        <div style={{ background: 'var(--bg-card)', padding: '0.65rem 1rem', borderLeft: '1px solid var(--border-subtle)', borderRight: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+          <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', flexShrink: 0 }}>🎙 Voice recording sent</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap', marginLeft: 'auto' }}>
+            <button
+              onClick={() => saveFileToDisk(audioSaveBlob, 'voice-recording.webm')}
+              className="chat-save-btn"
+              title="Download a local copy of this audio recording"
+            >
+              ⬇ Save a copy to your device
+            </button>
+            <span className="chat-save-note">
+              Only save a copy if you're the only person with access to this device.
+            </span>
+            <button
+              onClick={() => setAudioSaveBlob(null)}
+              style={{ background: 'none', border: 'none', color: '#f43f5e', cursor: 'pointer', fontSize: '0.8rem', whiteSpace: 'nowrap' }}
+            >✕ Dismiss</button>
+          </div>
         </div>
       )}
 
