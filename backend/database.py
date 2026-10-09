@@ -14,6 +14,9 @@ class Helper(SQLModel, table=True):
     specialty: str
     languages: str
     status: str = "pending"
+    city: Optional[str] = None
+    state: Optional[str] = None
+    apply_ip: Optional[str] = None
 
 class FlaggedMessage(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)

@@ -4,7 +4,7 @@ import uuid
 import json
 import logging
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Header, Depends
+from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Header, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from sqlmodel import select
@@ -119,6 +119,8 @@ class HelperApplicationRequest(BaseModel):
     credential_number: str
     specialty: str
     languages: str
+    city: str = ""
+    state: str = ""
 
 class HelperReviewRequest(BaseModel):
     helper_id: str
@@ -276,7 +278,7 @@ def verify_claim(request: ClaimRequest):
     return check_claim(request.claim)
 
 @app.post("/api/helper/apply")
-def apply_as_helper(request: HelperApplicationRequest):
+def apply_as_helper(request: HelperApplicationRequest, http_request: Request):
     helper_id = str(uuid.uuid4())
     with get_session() as session:
         helper = Helper(
@@ -287,6 +289,9 @@ def apply_as_helper(request: HelperApplicationRequest):
             specialty=request.specialty,
             languages=request.languages,
             status="pending",
+            city=request.city or None,
+            state=request.state or None,
+            apply_ip=http_request.client.host if http_request.client else None,
         )
         session.add(helper)
         session.commit()
@@ -306,6 +311,11 @@ def get_pending_helpers(admin: bool = Depends(require_admin)):
     with get_session() as session:
         helpers = session.exec(select(Helper).where(Helper.status == "pending")).all()
         return helpers
+
+@app.get("/api/admin/helpers")
+def admin_list_helpers(admin: bool = Depends(require_admin)):
+    with get_session() as session:
+        return session.exec(select(Helper)).all()
 
 @app.post("/api/admin/review-helper")
 def review_helper(request: HelperReviewRequest, admin: bool = Depends(require_admin)):
