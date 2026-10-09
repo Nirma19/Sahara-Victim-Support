@@ -293,6 +293,14 @@ def apply_as_helper(request: HelperApplicationRequest):
     logger.info(f"New helper application: {helper_id} ({request.specialty})")
     return {"helper_id": helper_id, "status": "pending"}
 
+@app.get("/api/helper/status")
+def helper_status(helper_id: str):
+    with get_session() as session:
+        helper = session.exec(select(Helper).where(Helper.helper_id == helper_id)).first()
+        if not helper:
+            raise HTTPException(status_code=404, detail="Application not found")
+        return {"status": helper.status}
+
 @app.get("/api/admin/pending-helpers")
 def get_pending_helpers(admin: bool = Depends(require_admin)):
     with get_session() as session:
