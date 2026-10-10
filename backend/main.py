@@ -3,6 +3,7 @@ import time
 import uuid
 import json
 import logging
+from datetime import datetime, timedelta, timezone
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Header, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -38,9 +39,33 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+RETENTION_DAYS = 180
+
+def purge_old_flagged():
+    """Delete REVIEWED flagged messages older than RETENTION_DAYS.
+    Unreviewed messages and messages from revoked helpers are kept."""
+    cutoff = datetime.now(timezone.utc) - timedelta(days=RETENTION_DAYS)
+    deleted = 0
+    with get_session() as session:
+        rejected_ids = {h.helper_id for h in session.exec(
+            select(Helper).where(Helper.status == "rejected")).all()}
+        old = session.exec(
+            select(FlaggedMessage).where(
+                FlaggedMessage.reviewed == True,
+                FlaggedMessage.created_at < cutoff)).all()
+        for entry in old:
+            if entry.helper_id in rejected_ids:
+                continue
+            session.delete(entry)
+            deleted += 1
+        session.commit()
+    logger.info(f"Retention purge: deleted {deleted} reviewed flagged messages older than {RETENTION_DAYS} days")
+    return deleted
+
 @app.on_event("startup")
 def on_startup():
     init_db()
+    purge_old_flagged()
 
 CYBER_HINTS = ("upi", "fraud", "scam", "otp", "hacked", "phishing", "online",
                "cyber", "bank", "transaction", "password", "morphed", "blackmail")
@@ -277,10 +302,51 @@ def chat(request: ChatRequest):
 def verify_claim(request: ClaimRequest):
     return check_claim(request.claim)
 
+ALLOWED_CREDENTIAL_TYPES = (
+    "Bar Council Enrolment",
+    "Psychology/Counseling Registration",
+    "NGO Registration",
+    "Cybersecurity/Forensics Certification",
+)
+
+def normalize_credential(value):
+    return "".join((value or "").upper().split())
+
+def validate_application(req):
+    def bad(msg):
+        raise HTTPException(status_code=422, detail=msg)
+    if not (2 <= len(req.name.strip()) <= 100):
+        bad("Name must be 2 to 100 characters.")
+    ctype = req.credential_type.strip()
+    is_other = ctype.startswith("Other: ") and 3 <= len(ctype[7:].strip()) <= 60
+    if ctype not in ALLOWED_CREDENTIAL_TYPES and not is_other:
+        bad("Choose a credential type, or describe it after 'Other: '.")
+    number = req.credential_number.strip()
+    if (not (4 <= len(number) <= 40)
+            or not any(c.isdigit() for c in number)
+            or not all(c.isalnum() or c in " /-." for c in number)):
+        bad("Credential number looks invalid. Use 4 to 40 letters, digits, / - . and at least one digit.")
+    if not (2 <= len(req.specialty.strip()) <= 60):
+        bad("Specialty is required (up to 60 characters).")
+    if not (2 <= len(req.languages.strip()) <= 100):
+        bad("Languages are required (up to 100 characters).")
+    if not req.city.strip() or not req.state.strip():
+        bad("City and state are required.")
+    if len(req.city) > 60 or len(req.state) > 60:
+        bad("City and state must be under 60 characters.")
+
 @app.post("/api/helper/apply")
 def apply_as_helper(request: HelperApplicationRequest, http_request: Request):
+    validate_application(request)
     helper_id = str(uuid.uuid4())
     with get_session() as session:
+        wanted = normalize_credential(request.credential_number)
+        existing = session.exec(
+            select(Helper).where(
+                Helper.credential_type == request.credential_type,
+                Helper.status.in_(["pending", "verified"]))).all()
+        if any(normalize_credential(h.credential_number) == wanted for h in existing):
+            raise HTTPException(status_code=409, detail="An application with this credential is already on file.")
         helper = Helper(
             helper_id=helper_id,
             name=request.name,
@@ -396,6 +462,10 @@ def helper_message(request: HelperMessageRequest):
 def get_flagged_messages(admin: bool = Depends(require_admin)):
     with get_session() as session:
         return session.exec(select(FlaggedMessage)).all()
+
+@app.post("/api/admin/purge-old")
+def admin_purge_old(admin: bool = Depends(require_admin)):
+    return {"deleted": purge_old_flagged(), "retention_days": RETENTION_DAYS}
 
 @app.post("/api/admin/mark-reviewed")
 def mark_reviewed(flagged_id: int, admin: bool = Depends(require_admin)):
