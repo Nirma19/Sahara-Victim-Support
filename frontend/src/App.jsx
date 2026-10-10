@@ -5,6 +5,7 @@ import EntryScreen from './components/EntryScreen';
 import ChatScreen from './components/ChatScreen';
 import DraftGeneratorScreen from './components/DraftGeneratorScreen';
 import HelperDirectoryScreen from './components/HelperDirectoryScreen';
+import HelperApplicationScreen from './components/HelperApplicationScreen';
 import AdminDashboard from './components/AdminDashboard';
 
 export default function App() {
@@ -138,6 +139,7 @@ export default function App() {
           <Route path="/draft" element={<DraftGeneratorScreen sessionId={sessionId} />} />
           <Route path="/helpers" element={<HelperDirectoryScreen sessionId={sessionId} />} />
           <Route path="/directory" element={<HelperDirectoryScreen sessionId={sessionId} />} />
+          <Route path="/become-helper" element={<HelperApplicationScreen />} />
         </Routes>
         {/* /admin is handled above, outside this shell */}
       </main>
@@ -150,10 +152,31 @@ export default function App() {
           fontSize: '0.8rem', 
           color: 'var(--text-muted)', 
           borderTop: '1px solid var(--border-subtle)',
-          marginTop: 'auto'
+          marginTop: 'auto',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          gap: '0.4rem'
         }}
       >
-        Sahara Support Platform • Grounded AI Legal Guidance & Verification • Confidential & Anonymized
+        <div>
+          Sahara Support Platform • Grounded AI Legal Guidance & Verification • Confidential & Anonymized
+        </div>
+        <div>
+          <Link
+            to="/become-helper"
+            id="footer-become-helper-link"
+            style={{
+              color: 'var(--text-muted)',
+              fontSize: '0.78rem',
+              textDecoration: 'none',
+              transition: 'color 0.2s',
+            }}
+            className="footer-helper-link"
+          >
+            Become a helper
+          </Link>
+        </div>
       </footer>
     </div>
   );
