@@ -2,20 +2,150 @@ import React, { useState } from 'react';
 import { UserCheck, Shield, Lock, Copy, Check, Search, AlertCircle, Clock, CheckCircle, XCircle, Loader2, FileBadge, ArrowLeft } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
+// ─── Indian States and Union Territories (36 Total) ───────────────────────────
+const INDIAN_STATES_AND_UTS = [
+  'Andaman and Nicobar Islands',
+  'Andhra Pradesh',
+  'Arunachal Pradesh',
+  'Assam',
+  'Bihar',
+  'Chandigarh',
+  'Chhattisgarh',
+  'Dadra and Nagar Haveli and Daman and Diu',
+  'Delhi',
+  'Goa',
+  'Gujarat',
+  'Haryana',
+  'Himachal Pradesh',
+  'Jammu and Kashmir',
+  'Jharkhand',
+  'Karnataka',
+  'Kerala',
+  'Ladakh',
+  'Lakshadweep',
+  'Madhya Pradesh',
+  'Maharashtra',
+  'Manipur',
+  'Meghalaya',
+  'Mizoram',
+  'Nagaland',
+  'Odisha',
+  'Puducherry',
+  'Punjab',
+  'Rajasthan',
+  'Sikkim',
+  'Tamil Nadu',
+  'Telangana',
+  'Tripura',
+  'Uttar Pradesh',
+  'Uttarakhand',
+  'West Bengal',
+];
+
+// ─── Major Cities Mapping for State Suggestions ──────────────────────────────
+const STATE_CITIES = {
+  'Andaman and Nicobar Islands': ['Port Blair'],
+  'Andhra Pradesh': ['Visakhapatnam', 'Vijayawada', 'Guntur', 'Nellore', 'Kurnool', 'Tirupati', 'Kakinada', 'Rajahmundry', 'Kadapa', 'Anantapur'],
+  'Arunachal Pradesh': ['Itanagar', 'Naharlagun', 'Pasighat', 'Tawang', 'Ziro'],
+  'Assam': ['Guwahati', 'Silchar', 'Dibrugarh', 'Jorhat', 'Nagaon', 'Tinsukia', 'Tezpur'],
+  'Bihar': ['Patna', 'Gaya', 'Bhagalpur', 'Muzaffarpur', 'Purnia', 'Darbhanga', 'Bihar Sharif', 'Arrah', 'Begusarai'],
+  'Chandigarh': ['Chandigarh'],
+  'Chhattisgarh': ['Raipur', 'Bhilai', 'Bilaspur', 'Korba', 'Durg', 'Rajnandgaon', 'Jagdalpur'],
+  'Dadra and Nagar Haveli and Daman and Diu': ['Daman', 'Diu', 'Silvassa'],
+  'Delhi': ['New Delhi', 'North Delhi', 'South Delhi', 'East Delhi', 'West Delhi', 'Central Delhi', 'Dwarka', 'Rohini', 'Connaught Place'],
+  'Goa': ['Panaji', 'Margao', 'Vasco da Gama', 'Mapusa', 'Ponda'],
+  'Gujarat': ['Ahmedabad', 'Surat', 'Vadodara', 'Rajkot', 'Bhavnagar', 'Jamnagar', 'Gandhinagar', 'Junagadh', 'Anand', 'Navsari'],
+  'Haryana': ['Gurugram', 'Faridabad', 'Panipat', 'Ambala', 'Yamunanagar', 'Rohtak', 'Hisar', 'Karnal', 'Sonipat', 'Panchkula'],
+  'Himachal Pradesh': ['Shimla', 'Dharamshala', 'Mandi', 'Solan', 'Kullu', 'Manali', 'Baddi'],
+  'Jammu and Kashmir': ['Srinagar', 'Jammu', 'Anantnag', 'Baramulla', 'Udhampur', 'Kathua', 'Sopore'],
+  'Jharkhand': ['Ranchi', 'Jamshedpur', 'Dhanbad', 'Bokaro', 'Deoghar', 'Hazaribagh', 'Giridih'],
+  'Karnataka': ['Bengaluru', 'Mysuru', 'Mangaluru', 'Hubballi-Dharwad', 'Belagavi', 'Kalaburagi', 'Davangere', 'Ballari', 'Shivamogga', 'Tumakuru'],
+  'Kerala': ['Thiruvananthapuram', 'Kochi', 'Kozhikode', 'Thrissur', 'Kollam', 'Palakkad', 'Alappuzha', 'Kannur', 'Kottayam', 'Malappuram'],
+  'Ladakh': ['Leh', 'Kargil'],
+  'Lakshadweep': ['Kavaratti', 'Agatti', 'Amini', 'Andrott'],
+  'Madhya Pradesh': ['Indore', 'Bhopal', 'Jabalpur', 'Gwalior', 'Ujjain', 'Sagar', 'Dewas', 'Satna', 'Ratlam', 'Rewa'],
+  'Maharashtra': ['Mumbai', 'Pune', 'Nagpur', 'Thane', 'Nashik', 'Chhatrapati Sambhajinagar', 'Navi Mumbai', 'Solapur', 'Kolhapur', 'Amravati', 'Nanded'],
+  'Manipur': ['Imphal', 'Churachandpur', 'Thoubal', 'Kakching'],
+  'Meghalaya': ['Shillong', 'Tura', 'Jowai', 'Nongpoh'],
+  'Mizoram': ['Aizawl', 'Lunglei', 'Champhai', 'Serchhip'],
+  'Nagaland': ['Kohima', 'Dimapur', 'Mokokchung', 'Tuensang'],
+  'Odisha': ['Bhubaneswar', 'Cuttack', 'Rourkela', 'Berhampur', 'Sambalpur', 'Puri', 'Balasore', 'Bhadrak'],
+  'Puducherry': ['Puducherry', 'Karaikal', 'Ozhukarai', 'Mahe', 'Yanam'],
+  'Punjab': ['Ludhiana', 'Amritsar', 'Jalandhar', 'Patiala', 'Bathinda', 'Mohali', 'Hoshiarpur', 'Batala', 'Pathankot'],
+  'Rajasthan': ['Jaipur', 'Jodhpur', 'Kota', 'Bikaner', 'Ajmer', 'Udaipur', 'Bhilwara', 'Alwar', 'Bharatpur', 'Sikar'],
+  'Sikkim': ['Gangtok', 'Namchi', 'Gyalshing', 'Mangan'],
+  'Tamil Nadu': ['Chennai', 'Coimbatore', 'Madurai', 'Tiruchirappalli', 'Salem', 'Tiruppur', 'Erode', 'Vellore', 'Thoothukudi', 'Tirunelveli'],
+  'Telangana': ['Hyderabad', 'Warangal', 'Nizamabad', 'Khammam', 'Karimnagar', 'Ramagundam', 'Mahbubnagar', 'Nalgonda'],
+  'Tripura': ['Agartala', 'Dharmanagar', 'Udaipur', 'Kailashahar'],
+  'Uttar Pradesh': ['Lucknow', 'Kanpur', 'Varanasi', 'Agra', 'Noida', 'Greater Noida', 'Prayagraj', 'Ghaziabad', 'Meerut', 'Bareilly', 'Aligarh', 'Moradabad', 'Gorakhpur', 'Mathura'],
+  'Uttarakhand': ['Dehradun', 'Haridwar', 'Roorkee', 'Haldwani', 'Rudrapur', 'Rishikesh', 'Nainital'],
+  'West Bengal': ['Kolkata', 'Howrah', 'Siliguri', 'Durgapur', 'Asansol', 'Bardhaman', 'Malda', 'Kharagpur', 'Habra'],
+};
+
+// ─── Credential Configurations & Field Metadata ───────────────────────────────
+const CREDENTIAL_CONFIGS = {
+  'Bar Council Enrolment': {
+    label: 'Bar Council enrolment number',
+    placeholder: 'e.g. MAH/1234/2020',
+    hint: 'Enter it exactly as printed on your enrolment certificate. Format varies by State Bar Council.',
+    specialties: ['Legal Aid', 'Cybercrime Specialist'],
+    defaultSpecialty: 'Legal Aid',
+  },
+  'Psychology/Counseling Registration': {
+    label: 'Registration number',
+    placeholder: 'e.g. RCI/12345/2021',
+    hint: 'e.g. your RCI registration number. No registration? Choose Other and describe your qualification.',
+    specialties: ['Trauma Counselor'],
+    defaultSpecialty: 'Trauma Counselor',
+  },
+  'NGO Registration': {
+    label: 'NGO registration number',
+    placeholder: 'e.g. MH/2021/0123456',
+    hint: 'Society, trust or Section 8 registration number, or your NGO Darpan ID.',
+    specialties: ['Emergency Shelter & Advocacy'],
+    defaultSpecialty: 'Emergency Shelter & Advocacy',
+  },
+  'Cybersecurity/Forensics Certification': {
+    label: 'Certificate number',
+    placeholder: 'e.g. CERT-CYB-8819',
+    hint: 'As printed on your certificate.',
+    specialties: ['Cybercrime Specialist'],
+    defaultSpecialty: 'Cybercrime Specialist',
+  },
+  'Other': {
+    label: 'Credential number',
+    placeholder: 'e.g. License / Certificate ID',
+    hint: '',
+    specialties: [],
+    defaultSpecialty: '',
+  },
+};
+
+const CREDENTIAL_TYPES = [
+  'Bar Council Enrolment',
+  'Psychology/Counseling Registration',
+  'NGO Registration',
+  'Cybersecurity/Forensics Certification',
+  'Other',
+];
+
 export default function HelperApplicationScreen() {
   const navigate = useNavigate();
 
   // Form State
   const [formData, setFormData] = useState({
     name: '',
-    credential_type: 'Bar Council License',
+    credential_type: 'Bar Council Enrolment',
+    other_credential: '',
     credential_number: '',
     specialty: 'Legal Aid',
+    other_specialty: '',
     languages: '',
-    city: '',
     state: '',
+    city: '',
   });
 
+  const [credNumError, setCredNumError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [applyError, setApplyError] = useState('');
   const [submittedApp, setSubmittedApp] = useState(null); // { helper_id, status }
@@ -29,45 +159,148 @@ export default function HelperApplicationScreen() {
   // Copy state
   const [copied, setCopied] = useState(false);
 
+  // Validate Credential Number
+  const validateCredentialNumber = (value) => {
+    const trimmed = (value || '').trim();
+    if (!trimmed) {
+      return 'Credential number is required.';
+    }
+    if (trimmed.length < 4 || trimmed.length > 40) {
+      return 'Credential number must be between 4 and 40 characters.';
+    }
+    if (!/\d/.test(trimmed)) {
+      return 'Credential number must include at least one digit.';
+    }
+    if (!/^[A-Za-z0-9 /.,-]+$/.test(trimmed)) {
+      return 'Only letters, digits, spaces, and / - . , are allowed.';
+    }
+    return '';
+  };
+
   const handleInputChange = (e) => {
     const { name, value } = e.target;
     setFormData((prev) => ({ ...prev, [name]: value }));
+
+    if (name === 'credential_number') {
+      if (credNumError) {
+        setCredNumError(validateCredentialNumber(value));
+      }
+    }
+  };
+
+  const handleCredentialNumberBlur = (e) => {
+    const err = validateCredentialNumber(e.target.value);
+    setCredNumError(err);
+  };
+
+  const handleCredentialTypeChange = (e) => {
+    const newType = e.target.value;
+    const config = CREDENTIAL_CONFIGS[newType];
+    setFormData((prev) => ({
+      ...prev,
+      credential_type: newType,
+      specialty: newType === 'Other' ? prev.other_specialty : config.defaultSpecialty,
+    }));
+    setCredNumError('');
+  };
+
+  const handleStateChange = (e) => {
+    const newState = e.target.value;
+    setFormData((prev) => ({
+      ...prev,
+      state: newState,
+      // Keep existing city or allow datalist to suggest new cities
+    }));
   };
 
   const handleApplySubmit = async (e) => {
     e.preventDefault();
     setApplyError('');
 
+    // 1. Full Name check
     if (!formData.name.trim()) {
       setApplyError('Please enter your full name.');
       return;
     }
-    if (!formData.credential_number.trim()) {
-      setApplyError('Please enter your credential or license number.');
+
+    // 2. Credential Type check
+    let resolvedCredentialType = formData.credential_type;
+    if (formData.credential_type === 'Other') {
+      const otherCred = formData.other_credential.trim();
+      if (!otherCred || otherCred.length < 3 || otherCred.length > 60) {
+        setApplyError('Please describe your credential (between 3 and 60 characters).');
+        return;
+      }
+      resolvedCredentialType = `Other: ${otherCred}`;
+    }
+
+    // 3. Credential Number check
+    const credErr = validateCredentialNumber(formData.credential_number);
+    if (credErr) {
+      setCredNumError(credErr);
+      setApplyError(credErr);
       return;
     }
+
+    // 4. Specialty check
+    let resolvedSpecialty = formData.specialty;
+    if (formData.credential_type === 'Other') {
+      const otherSpec = formData.other_specialty.trim();
+      if (!otherSpec || otherSpec.length < 2 || otherSpec.length > 60) {
+        setApplyError('Please type your specialty (between 2 and 60 characters).');
+        return;
+      }
+      resolvedSpecialty = otherSpec;
+    } else if (!resolvedSpecialty) {
+      setApplyError('Please select a specialty.');
+      return;
+    }
+
+    // 5. Languages check
     if (!formData.languages.trim()) {
       setApplyError('Please specify the languages you speak (e.g. English, Hindi).');
       return;
     }
 
+    // 6. Location check
+    if (!formData.state.trim()) {
+      setApplyError('Please select your State or Union Territory.');
+      return;
+    }
+    if (!formData.city.trim()) {
+      setApplyError('Please enter your City.');
+      return;
+    }
+
     setSubmitting(true);
+
+    const payload = {
+      name: formData.name.trim(),
+      credential_type: resolvedCredentialType,
+      credential_number: formData.credential_number.trim(),
+      specialty: resolvedSpecialty,
+      languages: formData.languages.trim(),
+      state: formData.state.trim(),
+      city: formData.city.trim(),
+    };
 
     try {
       const response = await fetch('/api/helper/apply', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData),
+        body: JSON.stringify(payload),
       });
 
       if (!response.ok) {
         const errData = await response.json().catch(() => ({}));
-        throw new Error(errData.detail || `Server error (${response.status})`);
+        const detailMsg = errData.detail || `Server error (${response.status})`;
+        setApplyError(detailMsg);
+        setSubmitting(false);
+        return;
       }
 
       const data = await response.json();
       setSubmittedApp(data);
-      // Pre-fill status input box with the newly generated helper_id
       if (data.helper_id) {
         setStatusInputId(data.helper_id);
       }
@@ -160,6 +393,9 @@ export default function HelperApplicationScreen() {
     }
   };
 
+  const currentConfig = CREDENTIAL_CONFIGS[formData.credential_type] || CREDENTIAL_CONFIGS['Other'];
+  const suggestedCities = STATE_CITIES[formData.state] || [];
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.75rem', maxWidth: '840px', margin: '0 auto' }}>
       
@@ -224,27 +460,6 @@ export default function HelperApplicationScreen() {
             <FileBadge size={20} color="var(--accent-primary)" /> Helper Credential Application
           </h2>
 
-          {/* Error Message Bar */}
-          {applyError && (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.5rem',
-                background: 'rgba(239, 68, 68, 0.1)',
-                border: '1px solid rgba(239, 68, 68, 0.3)',
-                color: '#f87171',
-                padding: '0.75rem 1rem',
-                borderRadius: '8px',
-                fontSize: '0.88rem',
-                marginBottom: '1.25rem',
-              }}
-            >
-              <AlertCircle size={18} style={{ flexShrink: 0 }} />
-              <span>{applyError}</span>
-            </div>
-          )}
-
           {/* Application Form */}
           <form onSubmit={handleApplySubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
             
@@ -259,6 +474,7 @@ export default function HelperApplicationScreen() {
                 value={formData.name}
                 onChange={handleInputChange}
                 placeholder="e.g. Adv. Rajesh Sharma"
+                required
                 style={{
                   width: '100%',
                   background: 'var(--bg-input)',
@@ -272,8 +488,8 @@ export default function HelperApplicationScreen() {
               />
             </div>
 
-            {/* Grid for Credential Type & Number */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
+            {/* Credential Type & Optional "What is your credential?" if Other */}
+            <div style={{ display: 'grid', gridTemplateColumns: formData.credential_type === 'Other' ? 'repeat(auto-fit, minmax(240px, 1fr))' : '1fr', gap: '1rem' }}>
               <div>
                 <label style={{ display: 'block', fontSize: '0.86rem', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '0.4rem' }}>
                   Credential Type <span style={{ color: 'var(--accent-sos)' }}>*</span>
@@ -281,7 +497,7 @@ export default function HelperApplicationScreen() {
                 <select
                   name="credential_type"
                   value={formData.credential_type}
-                  onChange={handleInputChange}
+                  onChange={handleCredentialTypeChange}
                   style={{
                     width: '100%',
                     background: 'var(--bg-input)',
@@ -293,64 +509,129 @@ export default function HelperApplicationScreen() {
                     outline: 'none',
                   }}
                 >
-                  <option value="Bar Council License">Bar Council License</option>
-                  <option value="Psychology/Counseling License">Psychology/Counseling License</option>
-                  <option value="NGO Letter">NGO Letter</option>
-                  <option value="Other">Other</option>
+                  {CREDENTIAL_TYPES.map((type) => (
+                    <option key={type} value={type}>{type}</option>
+                  ))}
                 </select>
               </div>
 
-              <div>
-                <label style={{ display: 'block', fontSize: '0.86rem', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '0.4rem' }}>
-                  Credential / License Number <span style={{ color: 'var(--accent-sos)' }}>*</span>
-                </label>
-                <input
-                  type="text"
-                  name="credential_number"
-                  value={formData.credential_number}
-                  onChange={handleInputChange}
-                  placeholder="e.g. MAH/10422/2018"
-                  style={{
-                    width: '100%',
-                    background: 'var(--bg-input)',
-                    border: '1px solid var(--border-subtle)',
-                    borderRadius: '8px',
-                    padding: '0.7rem 0.9rem',
-                    color: 'var(--text-primary)',
-                    fontSize: '0.9rem',
-                    outline: 'none',
-                  }}
-                />
-              </div>
+              {formData.credential_type === 'Other' && (
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.86rem', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '0.4rem' }}>
+                    What is your credential? <span style={{ color: 'var(--accent-sos)' }}>*</span>
+                  </label>
+                  <input
+                    type="text"
+                    name="other_credential"
+                    value={formData.other_credential}
+                    onChange={handleInputChange}
+                    placeholder="e.g. Certified Social Worker, Mediator"
+                    required
+                    style={{
+                      width: '100%',
+                      background: 'var(--bg-input)',
+                      border: '1px solid var(--border-subtle)',
+                      borderRadius: '8px',
+                      padding: '0.7rem 0.9rem',
+                      color: 'var(--text-primary)',
+                      fontSize: '0.9rem',
+                      outline: 'none',
+                    }}
+                  />
+                  <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
+                    3 to 60 characters, required.
+                  </p>
+                </div>
+              )}
             </div>
 
-            {/* Grid for Specialty & Languages */}
+            {/* Credential Number with Dynamic Label & Hint */}
+            <div>
+              <label style={{ display: 'block', fontSize: '0.86rem', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '0.4rem' }}>
+                {currentConfig.label} <span style={{ color: 'var(--accent-sos)' }}>*</span>
+              </label>
+              <input
+                type="text"
+                name="credential_number"
+                value={formData.credential_number}
+                onChange={handleInputChange}
+                onBlur={handleCredentialNumberBlur}
+                placeholder={currentConfig.placeholder}
+                required
+                style={{
+                  width: '100%',
+                  background: 'var(--bg-input)',
+                  border: credNumError ? '1px solid #ef4444' : '1px solid var(--border-subtle)',
+                  borderRadius: '8px',
+                  padding: '0.7rem 0.9rem',
+                  color: 'var(--text-primary)',
+                  fontSize: '0.9rem',
+                  outline: 'none',
+                }}
+              />
+              {currentConfig.hint && (
+                <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.35rem', lineHeight: 1.4 }}>
+                  {currentConfig.hint}
+                </p>
+              )}
+              {credNumError && (
+                <p style={{ color: '#f87171', fontSize: '0.82rem', marginTop: '0.35rem', fontWeight: '500' }}>
+                  ⚠ {credNumError}
+                </p>
+              )}
+            </div>
+
+            {/* Specialty & Languages */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
               <div>
                 <label style={{ display: 'block', fontSize: '0.86rem', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '0.4rem' }}>
                   Primary Specialty <span style={{ color: 'var(--accent-sos)' }}>*</span>
                 </label>
-                <select
-                  name="specialty"
-                  value={formData.specialty}
-                  onChange={handleInputChange}
-                  style={{
-                    width: '100%',
-                    background: 'var(--bg-input)',
-                    border: '1px solid var(--border-subtle)',
-                    borderRadius: '8px',
-                    padding: '0.7rem 0.9rem',
-                    color: 'var(--text-primary)',
-                    fontSize: '0.9rem',
-                    outline: 'none',
-                  }}
-                >
-                  <option value="Legal Aid">Legal Aid</option>
-                  <option value="Trauma Counselor">Trauma Counselor</option>
-                  <option value="Cybercrime Specialist">Cybercrime Specialist</option>
-                  <option value="Emergency Shelter & Advocacy">Emergency Shelter & Advocacy</option>
-                  <option value="Other">Other</option>
-                </select>
+                {formData.credential_type === 'Other' ? (
+                  <>
+                    <input
+                      type="text"
+                      name="other_specialty"
+                      value={formData.other_specialty}
+                      onChange={handleInputChange}
+                      placeholder="Type your specialty (e.g. Crisis Support)"
+                      required
+                      style={{
+                        width: '100%',
+                        background: 'var(--bg-input)',
+                        border: '1px solid var(--border-subtle)',
+                        borderRadius: '8px',
+                        padding: '0.7rem 0.9rem',
+                        color: 'var(--text-primary)',
+                        fontSize: '0.9rem',
+                        outline: 'none',
+                      }}
+                    />
+                    <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
+                      Required for custom credential type.
+                    </p>
+                  </>
+                ) : (
+                  <select
+                    name="specialty"
+                    value={formData.specialty}
+                    onChange={handleInputChange}
+                    style={{
+                      width: '100%',
+                      background: 'var(--bg-input)',
+                      border: '1px solid var(--border-subtle)',
+                      borderRadius: '8px',
+                      padding: '0.7rem 0.9rem',
+                      color: 'var(--text-primary)',
+                      fontSize: '0.9rem',
+                      outline: 'none',
+                    }}
+                  >
+                    {currentConfig.specialties.map((spec) => (
+                      <option key={spec} value={spec}>{spec}</option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               <div>
@@ -363,6 +644,7 @@ export default function HelperApplicationScreen() {
                   value={formData.languages}
                   onChange={handleInputChange}
                   placeholder='e.g. "English, Hindi"'
+                  required
                   style={{
                     width: '100%',
                     background: 'var(--bg-input)',
@@ -377,18 +659,17 @@ export default function HelperApplicationScreen() {
               </div>
             </div>
 
-            {/* Grid for City & State */}
+            {/* Location: State Dropdown first, then City with suggestions datalist */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
               <div>
                 <label style={{ display: 'block', fontSize: '0.86rem', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '0.4rem' }}>
-                  City
+                  State / Union Territory <span style={{ color: 'var(--accent-sos)' }}>*</span>
                 </label>
-                <input
-                  type="text"
-                  name="city"
-                  value={formData.city}
-                  onChange={handleInputChange}
-                  placeholder="e.g. Mumbai"
+                <select
+                  name="state"
+                  value={formData.state}
+                  onChange={handleStateChange}
+                  required
                   style={{
                     width: '100%',
                     background: 'var(--bg-input)',
@@ -399,19 +680,26 @@ export default function HelperApplicationScreen() {
                     fontSize: '0.9rem',
                     outline: 'none',
                   }}
-                />
+                >
+                  <option value="">-- Select State or UT --</option>
+                  {INDIAN_STATES_AND_UTS.map((st) => (
+                    <option key={st} value={st}>{st}</option>
+                  ))}
+                </select>
               </div>
 
               <div>
                 <label style={{ display: 'block', fontSize: '0.86rem', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '0.4rem' }}>
-                  State
+                  City <span style={{ color: 'var(--accent-sos)' }}>*</span>
                 </label>
                 <input
                   type="text"
-                  name="state"
-                  value={formData.state}
+                  name="city"
+                  list="city-suggestions"
+                  value={formData.city}
                   onChange={handleInputChange}
-                  placeholder="e.g. Maharashtra"
+                  placeholder={formData.state ? `e.g. ${suggestedCities[0] || 'Mumbai'}` : 'Type your city'}
+                  required
                   style={{
                     width: '100%',
                     background: 'var(--bg-input)',
@@ -423,6 +711,16 @@ export default function HelperApplicationScreen() {
                     outline: 'none',
                   }}
                 />
+                <datalist id="city-suggestions">
+                  {suggestedCities.map((c) => (
+                    <option key={c} value={c} />
+                  ))}
+                </datalist>
+                {formData.state && suggestedCities.length > 0 && (
+                  <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
+                    Type your city or choose from suggested cities in {formData.state}.
+                  </p>
+                )}
               </div>
             </div>
 
@@ -444,6 +742,28 @@ export default function HelperApplicationScreen() {
                 )}
               </button>
             </div>
+
+            {/* Server Error Message Bar - Shown under the form as per requirement 5 */}
+            {applyError && (
+              <div
+                id="apply-error-message"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.65rem',
+                  background: 'rgba(239, 68, 68, 0.12)',
+                  border: '1px solid rgba(239, 68, 68, 0.35)',
+                  color: '#f87171',
+                  padding: '0.85rem 1.15rem',
+                  borderRadius: '8px',
+                  fontSize: '0.88rem',
+                  lineHeight: 1.45,
+                }}
+              >
+                <AlertCircle size={20} style={{ flexShrink: 0 }} />
+                <span>{applyError}</span>
+              </div>
+            )}
           </form>
         </div>
       ) : (

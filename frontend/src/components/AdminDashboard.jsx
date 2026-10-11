@@ -31,22 +31,70 @@ const stars = (r) => {
   const n = Number(r);
   return isNaN(n) ? String(r) : '★'.repeat(n) + '☆'.repeat(Math.max(0, 5 - n));
 };
+const shortId = (id) => {
+  if (!id) return '—';
+  const s = String(id).trim();
+  return s.length > 8 ? s.substring(0, 8) : s;
+};
+
+// ─── Helper Name & Short ID Cell Component ─────────────────────────────────────
+function HelperNameCell({ helperId, helperNames = {}, onSelectHelper }) {
+  if (!helperId) return <span>—</span>;
+  const name = helperNames[helperId];
+  const sid = shortId(helperId);
+
+  return (
+    <button
+      type="button"
+      className="admin-helper-id-link"
+      onClick={() => onSelectHelper && onSelectHelper(helperId)}
+      style={{
+        textAlign: 'left',
+        display: 'inline-flex',
+        flexDirection: 'column',
+        alignItems: 'flex-start',
+        background: 'transparent',
+        border: 'none',
+        cursor: 'pointer',
+        padding: 0,
+      }}
+      title={`Helper ID: ${helperId}`}
+    >
+      {name ? (
+        <>
+          <span style={{ fontWeight: '600', color: '#818cf8', textDecoration: 'underline dotted', textUnderlineOffset: '2px', lineHeight: 1.25 }}>
+            {name}
+          </span>
+          <span className="cell-mono" style={{ fontSize: '0.72rem', color: 'var(--text-muted, #94a3b8)', marginTop: '2px', textDecoration: 'none' }}>
+            {sid}
+          </span>
+        </>
+      ) : (
+        <span className="cell-mono" style={{ textDecoration: 'underline dotted', textUnderlineOffset: '2px' }}>
+          {sid}
+        </span>
+      )}
+    </button>
+  );
+}
 
 // ─── Helper History Modal ─────────────────────────────────────────────────────
-function HelperHistoryModal({ helperId, adminKey, onClose }) {
+function HelperHistoryModal({ helperId, helperNames = {}, adminKey, onClose }) {
   const [flagged, setFlagged] = useState([]);
   const [feedback, setFeedback] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [resolvedName, setResolvedName] = useState(helperNames[helperId] || '');
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       setLoading(true);
       try {
-        const [fr, fbr] = await Promise.all([
+        const [fr, fbr, hr] = await Promise.all([
           adminFetch('/api/admin/flagged-messages', adminKey),
           adminFetch('/api/admin/helper-feedback', adminKey),
+          !resolvedName ? adminFetch('/api/admin/helpers', adminKey) : Promise.resolve(null),
         ]);
         if (cancelled) return;
         const fd = fr.ok ? await fr.json() : [];
@@ -59,19 +107,33 @@ function HelperHistoryModal({ helperId, adminKey, onClose }) {
           .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
         setFlagged(fl);
         setFeedback(fbl);
+
+        if (hr && hr.ok) {
+          const hd = await hr.json();
+          const hl = Array.isArray(hd) ? hd : hd.helpers || [];
+          const found = hl.find(h => String(h.helper_id || h.id) === String(helperId));
+          if (found && (found.name || found.full_name)) {
+            setResolvedName(found.name || found.full_name);
+          }
+        }
       } catch { if (!cancelled) setError('Failed to load helper history.'); }
       if (!cancelled) setLoading(false);
     })();
     return () => { cancelled = true; };
-  }, [helperId, adminKey]);
+  }, [helperId, adminKey, resolvedName]);
+
+  const displayName = helperNames[helperId] || resolvedName;
+  const sid = shortId(helperId);
 
   return (
     <div className="admin-modal-overlay" onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="admin-modal">
         <div className="admin-modal-header">
           <div>
-            <h2 className="admin-modal-title">Helper History</h2>
-            <span className="cell-mono" style={{ fontSize: '0.8rem', color: '#9ca3af' }}>ID: {helperId}</span>
+            <h2 className="admin-modal-title">{displayName || sid}</h2>
+            <span className="cell-mono" style={{ fontSize: '0.8rem', color: 'var(--text-muted, #9ca3af)', display: 'block', marginTop: '2px' }}>
+              ID: {sid}
+            </span>
           </div>
           <button className="admin-modal-close" onClick={onClose}>✕</button>
         </div>
@@ -273,7 +335,7 @@ function AuthGate({ onAuth, theme, toggleTheme }) {
 }
 
 // ─── Pending Helper Applications ──────────────────────────────────────────────
-function PendingHelpers({ adminKey, onUnauthorized, onSelectHelper }) {
+function PendingHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsChanged }) {
   const [helpers, setHelpers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -303,6 +365,7 @@ function PendingHelpers({ adminKey, onUnauthorized, onSelectHelper }) {
       if (!res.ok) { setActionStates(s => ({ ...s, [helper_id]: 'error' })); return; }
       setActionStates(s => ({ ...s, [helper_id]: 'done' }));
       setHelpers(p => p.filter(h => (h.helper_id ?? h.id) !== helper_id));
+      if (onCountsChanged) onCountsChanged();
     } catch { setActionStates(s => ({ ...s, [helper_id]: 'error' })); }
   };
 
@@ -310,7 +373,7 @@ function PendingHelpers({ adminKey, onUnauthorized, onSelectHelper }) {
     <section className="admin-section">
       <div className="admin-section-header">
         <h2 className="admin-section-title"><span className="admin-section-dot dot-amber" />Pending Helper Applications</h2>
-        <button className="admin-btn-ghost" onClick={load} disabled={loading}>↻ Refresh</button>
+        <button className="admin-btn-ghost" onClick={() => { load(); if (onCountsChanged) onCountsChanged(); }} disabled={loading}>↻ Refresh</button>
       </div>
       {loading && <div className="admin-loader">Loading…</div>}
       {error && <div className="admin-error-bar">{error}</div>}
@@ -319,6 +382,7 @@ function PendingHelpers({ adminKey, onUnauthorized, onSelectHelper }) {
         <div className="admin-table-wrap"><table className="admin-table">
           <thead>
             <tr>
+              <th style={{ width: '40px', textAlign: 'center' }}>#</th>
               <th>Name</th>
               <th>Credential Type</th>
               <th>Credential No.</th>
@@ -330,12 +394,13 @@ function PendingHelpers({ adminKey, onUnauthorized, onSelectHelper }) {
               <th className="col-actions">Actions</th>
             </tr>
           </thead>
-          <tbody>{helpers.map(h => {
+          <tbody>{helpers.map((h, idx) => {
             const id = h.helper_id ?? h.id;
             const st = actionStates[id];
             const langs = Array.isArray(h.languages) ? h.languages.join(', ') : h.languages || '—';
             return (
               <tr key={id}>
+                <td className="cell-mono" style={{ textAlign: 'center', color: 'var(--text-muted, #94a3b8)' }}>{idx + 1}</td>
                 <td>
                   {h.helper_id ? (
                     <button className="admin-helper-id-link" onClick={() => onSelectHelper && onSelectHelper(h.helper_id)}>
@@ -375,7 +440,7 @@ function PendingHelpers({ adminKey, onUnauthorized, onSelectHelper }) {
 }
 
 // ─── All Helpers Tab (GET /api/admin/helpers) ─────────────────────────────────
-function AllHelpers({ adminKey, onUnauthorized, onSelectHelper }) {
+function AllHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsChanged }) {
   const [helpers, setHelpers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -415,7 +480,7 @@ function AllHelpers({ adminKey, onUnauthorized, onSelectHelper }) {
           All Helpers
           {!loading && <span className="admin-count-badge">{helpers.length}</span>}
         </h2>
-        <button className="admin-btn-ghost" onClick={load} disabled={loading}>↻ Refresh</button>
+        <button className="admin-btn-ghost" onClick={() => { load(); if (onCountsChanged) onCountsChanged(); }} disabled={loading}>↻ Refresh</button>
       </div>
       {loading && <div className="admin-loader">Loading…</div>}
       {error && <div className="admin-error-bar">{error}</div>}
@@ -424,6 +489,7 @@ function AllHelpers({ adminKey, onUnauthorized, onSelectHelper }) {
         <div className="admin-table-wrap"><table className="admin-table">
           <thead>
             <tr>
+              <th style={{ width: '40px', textAlign: 'center' }}>#</th>
               <th>Helper ID</th>
               <th>Name</th>
               <th>Credential Type</th>
@@ -436,11 +502,12 @@ function AllHelpers({ adminKey, onUnauthorized, onSelectHelper }) {
               <th>Application IP</th>
             </tr>
           </thead>
-          <tbody>{helpers.map(h => {
+          <tbody>{helpers.map((h, idx) => {
             const id = h.helper_id ?? h.id;
             const langs = Array.isArray(h.languages) ? h.languages.join(', ') : h.languages || '—';
             return (
               <tr key={id}>
+                <td className="cell-mono" style={{ textAlign: 'center', color: 'var(--text-muted, #94a3b8)' }}>{idx + 1}</td>
                 <td>
                   <button className="admin-helper-id-link" onClick={() => onSelectHelper && onSelectHelper(h.helper_id || id)}>
                     {h.helper_id || id || '—'}
@@ -465,7 +532,7 @@ function AllHelpers({ adminKey, onUnauthorized, onSelectHelper }) {
 }
 
 // ─── Verified Helpers ────────────────────────────────────────────────────────
-function VerifiedHelpers({ adminKey, onUnauthorized, onSelectHelper }) {
+function VerifiedHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsChanged, helperNames }) {
   const [helpers, setHelpers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -495,6 +562,7 @@ function VerifiedHelpers({ adminKey, onUnauthorized, onSelectHelper }) {
       if (!res.ok) { setRevokeStates(s => ({ ...s, [helper_id]: 'error' })); return; }
       setRevokeStates(s => ({ ...s, [helper_id]: 'done' }));
       setHelpers(p => p.filter(h => (h.helper_id ?? h.id) !== helper_id));
+      if (onCountsChanged) onCountsChanged();
     } catch { setRevokeStates(s => ({ ...s, [helper_id]: 'error' })); }
   };
 
@@ -506,24 +574,23 @@ function VerifiedHelpers({ adminKey, onUnauthorized, onSelectHelper }) {
           Verified Helpers
           {!loading && <span className="admin-count-badge">{helpers.length}</span>}
         </h2>
-        <button className="admin-btn-ghost" onClick={load} disabled={loading}>↻ Refresh</button>
+        <button className="admin-btn-ghost" onClick={() => { load(); if (onCountsChanged) onCountsChanged(); }} disabled={loading}>↻ Refresh</button>
       </div>
       {loading && <div className="admin-loader">Loading…</div>}
       {error && <div className="admin-error-bar">{error}</div>}
       {!loading && !error && helpers.length === 0 && <div className="admin-empty">No verified helpers found.</div>}
       {!loading && helpers.length > 0 && (
         <div className="admin-table-wrap"><table className="admin-table">
-          <thead><tr><th>Helper ID</th><th>Specialty</th><th>Languages</th><th className="col-actions">Action</th></tr></thead>
-          <tbody>{helpers.map(h => {
+          <thead><tr><th style={{ width: '40px', textAlign: 'center' }}>#</th><th>Helper</th><th>Specialty</th><th>Languages</th><th className="col-actions">Action</th></tr></thead>
+          <tbody>{helpers.map((h, idx) => {
             const id = h.helper_id ?? h.id;
             const st = revokeStates[id];
             const langs = Array.isArray(h.languages) ? h.languages.join(', ') : h.languages || '—';
             return (
               <tr key={id}>
+                <td className="cell-mono" style={{ textAlign: 'center', color: 'var(--text-muted, #94a3b8)' }}>{idx + 1}</td>
                 <td>
-                  <button className="admin-helper-id-link" onClick={() => onSelectHelper && onSelectHelper(h.helper_id || id)}>
-                    {h.helper_id || id || '—'}
-                  </button>
+                  <HelperNameCell helperId={id} helperNames={helperNames} onSelectHelper={onSelectHelper} />
                 </td>
                 <td>{h.specialty || '—'}</td>
                 <td>{langs}</td>
@@ -545,11 +612,13 @@ function VerifiedHelpers({ adminKey, onUnauthorized, onSelectHelper }) {
 }
 
 // ─── Flagged Messages ─────────────────────────────────────────────────────────
-function FlaggedMessages({ adminKey, onUnauthorized, onSelectHelper }) {
+function FlaggedMessages({ adminKey, onUnauthorized, onSelectHelper, onCountsChanged, helperNames }) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reviewStates, setReviewStates] = useState({});
+  const [purging, setPurging] = useState(false);
+  const [purgeResult, setPurgeResult] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true); setError('');
@@ -574,7 +643,30 @@ function FlaggedMessages({ adminKey, onUnauthorized, onSelectHelper }) {
       if (!res.ok) { setReviewStates(s => ({ ...s, [fid]: 'error' })); return; }
       setReviewStates(s => ({ ...s, [fid]: 'reviewed' }));
       setItems(p => p.map(m => (m.flagged_id ?? m.id) === fid ? { ...m, reviewed: true } : m));
+      if (onCountsChanged) onCountsChanged();
     } catch { setReviewStates(s => ({ ...s, [fid]: 'error' })); }
+  };
+
+  const handlePurge = async () => {
+    setPurging(true);
+    setPurgeResult('');
+    try {
+      const res = await adminFetch('/api/admin/purge-old', adminKey, { method: 'POST' });
+      if (res.status === 401) { onUnauthorized(); return; }
+      if (!res.ok) {
+        setPurgeResult('Cleanup failed.');
+        setPurging(false);
+        return;
+      }
+      const d = await res.json();
+      const count = d.deleted ?? 0;
+      setPurgeResult(`Deleted ${count} old reviewed messages`);
+      await load();
+      if (onCountsChanged) onCountsChanged();
+    } catch {
+      setPurgeResult('Cleanup failed.');
+    }
+    setPurging(false);
   };
 
   const pendingCount = items.filter(m => !m.reviewed).length;
@@ -595,24 +687,65 @@ function FlaggedMessages({ adminKey, onUnauthorized, onSelectHelper }) {
           Flagged Messages
           {!loading && <span className="admin-count-badge">{pendingCount} pending</span>}
         </h2>
-        <button className="admin-btn-ghost" onClick={load} disabled={loading}>↻ Refresh</button>
+        <button className="admin-btn-ghost" onClick={() => { load(); if (onCountsChanged) onCountsChanged(); }} disabled={loading}>↻ Refresh</button>
       </div>
+
+      {/* 180-day retention note & Run cleanup now */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '1rem',
+          flexWrap: 'wrap',
+          padding: '0.75rem 1rem',
+          marginBottom: '1rem',
+          borderRadius: '8px',
+          background: 'rgba(255, 255, 255, 0.04)',
+          border: '1px solid var(--border-subtle, rgba(255, 255, 255, 0.08))',
+          fontSize: '0.84rem',
+          color: 'var(--text-secondary, #94a3b8)',
+          lineHeight: 1.4
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flex: '1 1 300px' }}>
+          <span style={{ fontSize: '1rem' }}>ℹ️</span>
+          <span>
+            Reviewed messages older than 180 days are deleted automatically. Unreviewed messages and messages from revoked helpers are kept.
+          </span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+          {purgeResult && (
+            <span style={{ color: '#34d399', fontSize: '0.82rem', fontWeight: '600' }}>
+              ✓ {purgeResult}
+            </span>
+          )}
+          <button
+            className="admin-btn-ghost"
+            onClick={handlePurge}
+            disabled={purging || loading}
+            style={{ whiteSpace: 'nowrap', padding: '0.4rem 0.85rem' }}
+          >
+            {purging ? 'Running cleanup…' : 'Run cleanup now'}
+          </button>
+        </div>
+      </div>
+
       {loading && <div className="admin-loader">Loading…</div>}
       {error && <div className="admin-error-bar">{error}</div>}
       {!loading && !error && items.length === 0 && <div className="admin-empty">No flagged messages.</div>}
       {!loading && items.length > 0 && (
         <div className="admin-table-wrap"><table className="admin-table">
-          <thead><tr><th>Helper ID</th><th>Session ID</th><th>Message</th><th>Explanation</th><th>Created At</th><th className="col-actions">Status</th></tr></thead>
+          <thead><tr><th style={{ width: '40px', textAlign: 'center' }}>#</th><th>Helper</th><th>Session ID</th><th>Message</th><th>Explanation</th><th>Created At</th><th className="col-actions">Status</th></tr></thead>
           <tbody>{sorted.map((item, idx) => {
             const fid = item.flagged_id ?? item.id;
             const isReviewed = item.reviewed || reviewStates[fid] === 'reviewed';
             const st = reviewStates[fid];
             return (
               <tr key={fid ?? idx} className={isReviewed ? 'row-reviewed' : ''}>
+                <td className="cell-mono" style={{ textAlign: 'center', color: 'var(--text-muted, #94a3b8)' }}>{idx + 1}</td>
                 <td>
-                  <button className="admin-helper-id-link" onClick={() => item.helper_id && onSelectHelper(item.helper_id)}>
-                    {item.helper_id || '—'}
-                  </button>
+                  <HelperNameCell helperId={item.helper_id} helperNames={helperNames} onSelectHelper={onSelectHelper} />
                 </td>
                 <td className="cell-mono">{item.session_id || '—'}</td>
                 <td className="cell-message">{item.message || '—'}</td>
@@ -638,7 +771,7 @@ function FlaggedMessages({ adminKey, onUnauthorized, onSelectHelper }) {
 }
 
 // ─── Helper Feedback ──────────────────────────────────────────────────────────
-function HelperFeedback({ adminKey, onUnauthorized, onSelectHelper }) {
+function HelperFeedback({ adminKey, onUnauthorized, onSelectHelper, onCountsChanged, helperNames }) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -667,20 +800,19 @@ function HelperFeedback({ adminKey, onUnauthorized, onSelectHelper }) {
           Helper Feedback
           {!loading && <span className="admin-count-badge">{items.length}</span>}
         </h2>
-        <button className="admin-btn-ghost" onClick={load} disabled={loading}>↻ Refresh</button>
+        <button className="admin-btn-ghost" onClick={() => { load(); if (onCountsChanged) onCountsChanged(); }} disabled={loading}>↻ Refresh</button>
       </div>
       {loading && <div className="admin-loader">Loading…</div>}
       {error && <div className="admin-error-bar">{error}</div>}
       {!loading && !error && items.length === 0 && <div className="admin-empty">No feedback submitted yet.</div>}
       {!loading && items.length > 0 && (
         <div className="admin-table-wrap"><table className="admin-table">
-          <thead><tr><th>Helper ID</th><th>Session ID</th><th>Rating</th><th>Comment</th><th>Created At</th></tr></thead>
+          <thead><tr><th style={{ width: '40px', textAlign: 'center' }}>#</th><th>Helper</th><th>Session ID</th><th>Rating</th><th>Comment</th><th>Created At</th></tr></thead>
           <tbody>{items.map((item, idx) => (
             <tr key={item.id ?? idx}>
+              <td className="cell-mono" style={{ textAlign: 'center', color: 'var(--text-muted, #94a3b8)' }}>{idx + 1}</td>
               <td>
-                <button className="admin-helper-id-link" onClick={() => item.helper_id && onSelectHelper(item.helper_id)}>
-                  {item.helper_id || '—'}
-                </button>
+                <HelperNameCell helperId={item.helper_id} helperNames={helperNames} onSelectHelper={onSelectHelper} />
               </td>
               <td className="cell-mono">{item.session_id || '—'}</td>
               <td className="cell-rating">{stars(item.rating)}</td>
@@ -709,6 +841,96 @@ export default function AdminDashboard() {
   const [activeTab, setActiveTab] = useState('pending');
   const [selectedHelper, setSelectedHelper] = useState(null);
   const [theme, setThemeState] = useState(readTheme);
+  const [tabCounts, setTabCounts] = useState({
+    pending: 0,
+    all_helpers: 0,
+    verified: 0,
+    flagged: 0,
+    feedback: 0,
+  });
+  const [helperNames, setHelperNames] = useState({});
+
+  const refreshCountsAndHelpers = useCallback(async () => {
+    if (!adminKey) return;
+    try {
+      const [pendingRes, allHelpersRes, verifiedRes, flaggedRes, feedbackRes] = await Promise.all([
+        adminFetch('/api/admin/pending-helpers', adminKey),
+        adminFetch('/api/admin/helpers', adminKey),
+        adminFetch('/api/helpers', adminKey),
+        adminFetch('/api/admin/flagged-messages', adminKey),
+        adminFetch('/api/admin/helper-feedback', adminKey),
+      ]);
+
+      if (
+        pendingRes.status === 401 ||
+        allHelpersRes.status === 401 ||
+        flaggedRes.status === 401 ||
+        feedbackRes.status === 401
+      ) {
+        setAdminKey(null);
+        return;
+      }
+
+      let pCount = 0;
+      let aCount = 0;
+      let vCount = 0;
+      let fCount = 0;
+      let fbCount = 0;
+
+      if (pendingRes.ok) {
+        const pd = await pendingRes.json();
+        const pList = Array.isArray(pd) ? pd : pd.helpers || [];
+        pCount = pList.length;
+      }
+
+      if (allHelpersRes.ok) {
+        const ad = await allHelpersRes.json();
+        const aList = Array.isArray(ad) ? ad : ad.helpers || [];
+        aCount = aList.length;
+        const lookup = {};
+        aList.forEach(h => {
+          const id = h.helper_id || h.id;
+          const name = h.name || h.full_name;
+          if (id && name) lookup[id] = name;
+        });
+        setHelperNames(lookup);
+      }
+
+      if (verifiedRes.ok) {
+        const vd = await verifiedRes.json();
+        const vList = Array.isArray(vd) ? vd : vd.helpers || [];
+        vCount = vList.length;
+      }
+
+      if (flaggedRes.ok) {
+        const fd = await flaggedRes.json();
+        const fList = Array.isArray(fd) ? fd : fd.flagged || fd.messages || [];
+        fCount = fList.filter(m => !m.reviewed).length;
+      }
+
+      if (feedbackRes.ok) {
+        const fbd = await feedbackRes.json();
+        const fbList = Array.isArray(fbd) ? fbd : fbd.feedback || [];
+        fbCount = fbList.length;
+      }
+
+      setTabCounts({
+        pending: pCount,
+        all_helpers: aCount,
+        verified: vCount,
+        flagged: fCount,
+        feedback: fbCount,
+      });
+    } catch {
+      // quiet fail
+    }
+  }, [adminKey]);
+
+  useEffect(() => {
+    if (adminKey) {
+      refreshCountsAndHelpers();
+    }
+  }, [adminKey, refreshCountsAndHelpers]);
 
   // Apply theme on mount (bypasses App.jsx shell)
   useEffect(() => { applyTheme(theme); }, []); // eslint-disable-line
@@ -736,16 +958,60 @@ export default function AdminDashboard() {
           </div>
 
           <nav className="admin-sidebar-nav">
-            {TABS.map(t => (
-              <button
-                key={t.id}
-                id={`admin-tab-${t.id}`}
-                className={`admin-sidebar-tab ${activeTab === t.id ? 'active' : ''}`}
-                onClick={() => setActiveTab(t.id)}
-              >
-                {t.label}
-              </button>
-            ))}
+            {TABS.map(t => {
+              const count = tabCounts[t.id] ?? 0;
+              const isAttention = (t.id === 'pending' || t.id === 'flagged') && count > 0;
+              return (
+                <button
+                  key={t.id}
+                  id={`admin-tab-${t.id}`}
+                  className={`admin-sidebar-tab ${activeTab === t.id ? 'active' : ''}`}
+                  onClick={() => setActiveTab(t.id)}
+                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}
+                >
+                  <span>{t.label}</span>
+                  <span
+                    className="admin-tab-badge"
+                    style={
+                      isAttention
+                        ? (t.id === 'flagged'
+                            ? {
+                                background: theme === 'dark' ? 'rgba(239, 68, 68, 0.22)' : 'rgba(239, 68, 68, 0.15)',
+                                color: theme === 'dark' ? '#f87171' : '#dc2626',
+                                border: `1px solid ${theme === 'dark' ? 'rgba(239, 68, 68, 0.4)' : 'rgba(239, 68, 68, 0.35)'}`,
+                                padding: '0.1rem 0.45rem',
+                                borderRadius: '9999px',
+                                fontSize: '0.72rem',
+                                fontWeight: '700',
+                                lineHeight: 1.2,
+                              }
+                            : {
+                                background: theme === 'dark' ? 'rgba(245, 158, 11, 0.22)' : 'rgba(245, 158, 11, 0.15)',
+                                color: theme === 'dark' ? '#fbbf24' : '#b45309',
+                                border: `1px solid ${theme === 'dark' ? 'rgba(245, 158, 11, 0.4)' : 'rgba(245, 158, 11, 0.35)'}`,
+                                padding: '0.1rem 0.45rem',
+                                borderRadius: '9999px',
+                                fontSize: '0.72rem',
+                                fontWeight: '700',
+                                lineHeight: 1.2,
+                              })
+                        : {
+                            background: theme === 'dark' ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)',
+                            color: theme === 'dark' ? '#94a3b8' : '#64748b',
+                            border: `1px solid ${theme === 'dark' ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.1)'}`,
+                            padding: '0.1rem 0.45rem',
+                            borderRadius: '9999px',
+                            fontSize: '0.72rem',
+                            fontWeight: '600',
+                            lineHeight: 1.2,
+                          }
+                    }
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
           </nav>
 
           <div className="admin-sidebar-bottom">
@@ -759,16 +1025,21 @@ export default function AdminDashboard() {
         </aside>
 
         <main className="admin-main">
-          {activeTab === 'pending'     && <PendingHelpers  adminKey={adminKey} onUnauthorized={handleUnauthorized} onSelectHelper={setSelectedHelper} />}
-          {activeTab === 'all_helpers' && <AllHelpers      adminKey={adminKey} onUnauthorized={handleUnauthorized} onSelectHelper={setSelectedHelper} />}
-          {activeTab === 'verified'    && <VerifiedHelpers adminKey={adminKey} onUnauthorized={handleUnauthorized} onSelectHelper={setSelectedHelper} />}
-          {activeTab === 'flagged'     && <FlaggedMessages adminKey={adminKey} onUnauthorized={handleUnauthorized} onSelectHelper={setSelectedHelper} />}
-          {activeTab === 'feedback'    && <HelperFeedback  adminKey={adminKey} onUnauthorized={handleUnauthorized} onSelectHelper={setSelectedHelper} />}
+          {activeTab === 'pending'     && <PendingHelpers  adminKey={adminKey} onUnauthorized={handleUnauthorized} onSelectHelper={setSelectedHelper} onCountsChanged={refreshCountsAndHelpers} />}
+          {activeTab === 'all_helpers' && <AllHelpers      adminKey={adminKey} onUnauthorized={handleUnauthorized} onSelectHelper={setSelectedHelper} onCountsChanged={refreshCountsAndHelpers} />}
+          {activeTab === 'verified'    && <VerifiedHelpers adminKey={adminKey} onUnauthorized={handleUnauthorized} onSelectHelper={setSelectedHelper} onCountsChanged={refreshCountsAndHelpers} helperNames={helperNames} />}
+          {activeTab === 'flagged'     && <FlaggedMessages adminKey={adminKey} onUnauthorized={handleUnauthorized} onSelectHelper={setSelectedHelper} onCountsChanged={refreshCountsAndHelpers} helperNames={helperNames} />}
+          {activeTab === 'feedback'    && <HelperFeedback  adminKey={adminKey} onUnauthorized={handleUnauthorized} onSelectHelper={setSelectedHelper} onCountsChanged={refreshCountsAndHelpers} helperNames={helperNames} />}
         </main>
       </div>
 
       {selectedHelper && (
-        <HelperHistoryModal helperId={selectedHelper} adminKey={adminKey} onClose={() => setSelectedHelper(null)} />
+        <HelperHistoryModal
+          helperId={selectedHelper}
+          helperNames={helperNames}
+          adminKey={adminKey}
+          onClose={() => setSelectedHelper(null)}
+        />
       )}
     </>
   );

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { Users, ShieldCheck, Star, Search, Filter, MessageCircle, Heart, CheckCircle2, AlertTriangle, Loader2, Info } from 'lucide-react';
 
 export default function HelperDirectoryScreen({ sessionId }) {
@@ -240,6 +241,51 @@ export default function HelperDirectoryScreen({ sessionId }) {
           ))}
         </div>
       )}
+
+      {/* Slim Banner: Become a Helper */}
+      <div 
+        className="glass-card" 
+        style={{ 
+          padding: '0.85rem 1.25rem', 
+          display: 'flex', 
+          alignItems: 'center', 
+          justifyContent: 'space-between', 
+          gap: '1rem', 
+          flexWrap: 'wrap',
+          background: 'var(--bg-card)',
+          border: '1px solid var(--border-subtle)',
+          borderRadius: 'var(--radius-sm)'
+        }}
+      >
+        <Link 
+          to="/become-helper"
+          style={{ 
+            color: 'var(--text-secondary)', 
+            fontSize: '0.88rem',
+            textDecoration: 'none',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '0.4rem'
+          }}
+          onMouseEnter={(e) => e.currentTarget.style.color = 'var(--text-primary)'}
+          onMouseLeave={(e) => e.currentTarget.style.color = 'var(--text-secondary)'}
+        >
+          <span>Want to help? Apply to join as a verified helper</span>
+        </Link>
+        <Link 
+          to="/become-helper" 
+          className="btn-secondary" 
+          style={{ 
+            textDecoration: 'none', 
+            padding: '0.4rem 0.95rem', 
+            fontSize: '0.82rem',
+            fontWeight: '600',
+            whiteSpace: 'nowrap'
+          }}
+        >
+          Apply to join &rarr;
+        </Link>
+      </div>
 
       {/* Contact Notice Modal */}
       {selectedHelper && (

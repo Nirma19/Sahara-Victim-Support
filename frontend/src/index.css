@@ -130,7 +130,7 @@ h1, h2, h3, h4, h5, h6 {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 1.5rem;
+  gap: 1.25rem;
   flex-wrap: wrap;
   font-size: 0.82rem;
 }
@@ -138,22 +138,59 @@ h1, h2, h3, h4, h5, h6 {
 .helpline-chip {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: 0.45rem;
   color: var(--text-secondary);
-  text-decoration: none;
   background: rgba(255, 255, 255, 0.05);
-  padding: 0.25rem 0.6rem;
+  padding: 0.25rem 0.55rem;
   border-radius: var(--radius-sm);
-  transition: background 0.2s;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  transition: all 0.2s ease;
 }
 
 .helpline-chip:hover {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.helpline-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--text-secondary);
+  text-decoration: none;
+  transition: color 0.2s;
+}
+
+.helpline-link:hover {
   color: var(--text-primary);
 }
 
-.helpline-chip strong {
+.helpline-link strong {
   color: var(--accent-warning);
+}
+
+.helpline-copy-btn {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 0.15rem 0.45rem;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  line-height: 1.2;
+}
+
+.helpline-copy-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+  color: var(--text-primary);
+}
+
+.helpline-copy-btn.copied {
+  background: rgba(16, 185, 129, 0.18);
+  border-color: rgba(16, 185, 129, 0.4);
+  color: #34d399;
 }
 
 /* Layout App Container */
@@ -417,7 +454,10 @@ h1, h2, h3, h4, h5, h6 {
 [data-theme="light"] .safety-header { background: #ffffff; border-bottom: 1px solid rgba(225, 29, 72, 0.2); box-shadow: 0 2px 10px rgba(0,0,0,0.03); }
 [data-theme="light"] .helpline-bar { background: #f1f5f9; border-bottom: 1px solid rgba(15, 23, 42, 0.08); }
 [data-theme="light"] .helpline-chip { background: #ffffff; color: var(--text-secondary); border: 1px solid rgba(15, 23, 42, 0.1); }
-[data-theme="light"] .helpline-chip:hover { background: #e2e8f0; color: var(--text-primary); }
+[data-theme="light"] .helpline-chip:hover { background: #f8fafc; }
+[data-theme="light"] .helpline-copy-btn { background: #f1f5f9; border-color: rgba(15, 23, 42, 0.15); color: var(--text-secondary); }
+[data-theme="light"] .helpline-copy-btn:hover { background: #e2e8f0; color: var(--text-primary); }
+[data-theme="light"] .helpline-copy-btn.copied { background: rgba(16, 185, 129, 0.12); border-color: rgba(16, 185, 129, 0.35); color: #059669; }
 [data-theme="light"] .nav-bar { background: #ffffff; border-bottom: 1px solid rgba(15, 23, 42, 0.1); }
 [data-theme="light"] .nav-tab { color: var(--text-secondary); }
 [data-theme="light"] .nav-tab:hover { background: #f1f5f9; color: var(--text-primary); }
@@ -1035,4 +1075,300 @@ h1, h2, h3, h4, h5, h6 {
   border-color: #cbd5e1 !important;
   color: #0f172a !important;
   box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08) !important;
+}
+
+/* ══════════════════════════════════════════════════════════
+   EMERGENCY CALL MODAL & HELPLINE BUTTONS
+   ══════════════════════════════════════════════════════════ */
+.helpline-link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.emergency-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(4, 6, 13, 0.78);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2500;
+  padding: 1rem;
+  animation: fadeIn 0.18s ease-out;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.emergency-modal-card {
+  width: 100%;
+  max-width: 440px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  padding: 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+  position: relative;
+  animation: popIn 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes popIn {
+  from { opacity: 0; transform: scale(0.95) translateY(8px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.emergency-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 0.65rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.emergency-modal-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.emergency-modal-title {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.emergency-modal-close-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  border-radius: 50%;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.emergency-modal-close-btn:hover {
+  background: rgba(255, 255, 255, 0.15);
+  color: var(--text-primary);
+}
+
+/* Featured Large Number Box */
+.emergency-modal-featured-box {
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 1.25rem 1rem;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.emergency-modal-featured-label {
+  font-size: 0.85rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.emergency-modal-large-number {
+  font-family: var(--font-heading);
+  font-size: 3rem;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: 0.04em;
+  margin: 0.15rem 0;
+}
+
+.emergency-modal-instruction {
+  font-size: 0.95rem;
+  color: var(--text-secondary);
+  margin-bottom: 0.65rem;
+  font-weight: 500;
+}
+
+.emergency-modal-copy-btn {
+  background: var(--accent-primary);
+  color: #ffffff;
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 0.6rem 1.4rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  transition: all 0.2s ease;
+  box-shadow: 0 4px 14px rgba(99, 102, 241, 0.35);
+}
+
+.emergency-modal-copy-btn:hover {
+  background: var(--accent-primary-hover);
+  transform: translateY(-1px);
+}
+
+.emergency-modal-copy-btn.copied {
+  background: var(--accent-success);
+  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.35);
+}
+
+/* Helplines List */
+.emergency-modal-list-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.emergency-modal-list-heading {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.emergency-modal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.emergency-modal-list-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.6rem 0.75rem;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.emergency-modal-list-item:hover {
+  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.emergency-modal-list-item.active {
+  border-color: var(--accent-primary);
+  background: rgba(99, 102, 241, 0.1);
+}
+
+.emergency-modal-item-left {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.emergency-modal-item-num {
+  font-family: var(--font-heading);
+  font-size: 1.15rem;
+  font-weight: 700;
+  min-width: 52px;
+}
+
+.emergency-modal-item-label {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.emergency-modal-item-copy-btn {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0.3rem 0.65rem;
+  border-radius: 4px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  transition: all 0.15s ease;
+}
+
+.emergency-modal-item-copy-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--text-primary);
+}
+
+.emergency-modal-item-copy-btn.copied {
+  background: rgba(16, 185, 129, 0.18);
+  border-color: rgba(16, 185, 129, 0.4);
+  color: #34d399;
+}
+
+.emergency-modal-history-tip {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  line-height: 1.45;
+  text-align: center;
+  padding: 0 0.25rem;
+  margin: 0;
+}
+
+.emergency-modal-footer-btn {
+  width: 100%;
+}
+
+/* Light Mode Overrides for Emergency Modal */
+[data-theme="light"] .emergency-modal-card {
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  box-shadow: 0 20px 48px rgba(15, 23, 42, 0.16);
+}
+
+[data-theme="light"] .emergency-modal-featured-box {
+  background: #f8fafc;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+[data-theme="light"] .emergency-modal-list-item {
+  background: #f8fafc;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+[data-theme="light"] .emergency-modal-list-item:hover {
+  background: #f1f5f9;
+  border-color: rgba(15, 23, 42, 0.15);
+}
+
+[data-theme="light"] .emergency-modal-list-item.active {
+  background: #eef2ff;
+  border-color: #6366f1;
+}
+
+[data-theme="light"] .emergency-modal-item-copy-btn {
+  background: #f1f5f9;
+  border-color: rgba(15, 23, 42, 0.15);
+  color: var(--text-secondary);
+}
+
+[data-theme="light"] .emergency-modal-close-btn {
+  background: #f1f5f9;
+  border-color: rgba(15, 23, 42, 0.12);
+}
+
+[data-theme="light"] .emergency-modal-close-btn:hover {
+  background: #e2e8f0;
 }

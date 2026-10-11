@@ -7,12 +7,23 @@ import DraftGeneratorScreen from './components/DraftGeneratorScreen';
 import HelperDirectoryScreen from './components/HelperDirectoryScreen';
 import HelperApplicationScreen from './components/HelperApplicationScreen';
 import AdminDashboard from './components/AdminDashboard';
+import { EmergencyModalProvider, useEmergencyModal, isMobileDevice } from './components/EmergencyModal';
 
 export default function App() {
+  return (
+    <EmergencyModalProvider>
+      <AppShell />
+    </EmergencyModalProvider>
+  );
+}
+
+function AppShell() {
   const navigate = useNavigate();
   const location = useLocation();
   const [sessionId, setSessionId] = useState('');
   const [theme, setTheme] = useState(() => localStorage.getItem('sahara_theme') || 'dark');
+  const { openEmergencyModal } = useEmergencyModal();
+  const isMobile = isMobileDevice();
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -37,6 +48,29 @@ export default function App() {
     }
     setSessionId(existingSession);
   }, []);
+
+  const [copiedChip, setCopiedChip] = useState(null);
+
+  const handleCopyChip = (number, e) => {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(number);
+    } else {
+      const el = document.createElement('textarea');
+      el.value = number;
+      document.body.appendChild(el);
+      el.select();
+      document.execCommand('copy');
+      document.body.removeChild(el);
+    }
+    setCopiedChip(number);
+    setTimeout(() => {
+      setCopiedChip(null);
+    }, 2000);
+  };
 
   // Safety Quick Exit function
   const handleQuickExit = () => {
@@ -71,15 +105,101 @@ export default function App() {
 
       {/* 2. Emergency Helpline Banner */}
       <div className="helpline-bar">
-        <a href="tel:112" className="helpline-chip">
-          <PhoneCall size={14} color="#f43f5e" /> Emergency Police: <strong>112</strong>
-        </a>
-        <a href="tel:181" className="helpline-chip">
-          <PhoneCall size={14} color="#818cf8" /> Women Helpline: <strong>181 / 14490</strong>
-        </a>
-        <a href="tel:1930" className="helpline-chip">
-          <PhoneCall size={14} color="#fbbf24" /> Cyber Fraud: <strong>1930</strong>
-        </a>
+        <div className="helpline-chip">
+          {isMobile ? (
+            <a href="tel:112" className="helpline-link">
+              <PhoneCall size={13} color="#f43f5e" /> Emergency Police: <strong>112</strong>
+            </a>
+          ) : (
+            <button
+              type="button"
+              onClick={() => openEmergencyModal('112')}
+              className="helpline-link helpline-link-btn"
+            >
+              <PhoneCall size={13} color="#f43f5e" /> Emergency Police: <strong>112</strong>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={(e) => handleCopyChip('112', e)}
+            className={`helpline-copy-btn ${copiedChip === '112' ? 'copied' : ''}`}
+            title="Copy 112 to clipboard"
+          >
+            {copiedChip === '112' ? 'Copied' : 'Copy'}
+          </button>
+        </div>
+
+        <div className="helpline-chip">
+          {isMobile ? (
+            <a href="tel:181" className="helpline-link">
+              <PhoneCall size={13} color="#818cf8" /> Women Helpline: <strong>181</strong>
+            </a>
+          ) : (
+            <button
+              type="button"
+              onClick={() => openEmergencyModal('181')}
+              className="helpline-link helpline-link-btn"
+            >
+              <PhoneCall size={13} color="#818cf8" /> Women Helpline: <strong>181</strong>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={(e) => handleCopyChip('181', e)}
+            className={`helpline-copy-btn ${copiedChip === '181' ? 'copied' : ''}`}
+            title="Copy 181 to clipboard"
+          >
+            {copiedChip === '181' ? 'Copied' : 'Copy'}
+          </button>
+        </div>
+
+        <div className="helpline-chip">
+          {isMobile ? (
+            <a href="tel:14490" className="helpline-link">
+              <PhoneCall size={13} color="#818cf8" /> Women Helpline: <strong>14490</strong>
+            </a>
+          ) : (
+            <button
+              type="button"
+              onClick={() => openEmergencyModal('14490')}
+              className="helpline-link helpline-link-btn"
+            >
+              <PhoneCall size={13} color="#818cf8" /> Women Helpline: <strong>14490</strong>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={(e) => handleCopyChip('14490', e)}
+            className={`helpline-copy-btn ${copiedChip === '14490' ? 'copied' : ''}`}
+            title="Copy 14490 to clipboard"
+          >
+            {copiedChip === '14490' ? 'Copied' : 'Copy'}
+          </button>
+        </div>
+
+        <div className="helpline-chip">
+          {isMobile ? (
+            <a href="tel:1930" className="helpline-link">
+              <PhoneCall size={13} color="#fbbf24" /> Cyber Fraud: <strong>1930</strong>
+            </a>
+          ) : (
+            <button
+              type="button"
+              onClick={() => openEmergencyModal('1930')}
+              className="helpline-link helpline-link-btn"
+            >
+              <PhoneCall size={13} color="#fbbf24" /> Cyber Fraud: <strong>1930</strong>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={(e) => handleCopyChip('1930', e)}
+            className={`helpline-copy-btn ${copiedChip === '1930' ? 'copied' : ''}`}
+            title="Copy 1930 to clipboard"
+          >
+            {copiedChip === '1930' ? 'Copied' : 'Copy'}
+          </button>
+        </div>
       </div>
 
       {/* 3. Main Navigation Header */}
@@ -134,7 +254,7 @@ export default function App() {
       {/* 4. Active Screen View */}
       <main className="main-content">
         <Routes>
-          <Route path="/" element={<EntryScreen />} />
+          <Route path="/" element={<EntryScreen onEmergencyClick={openEmergencyModal} />} />
           <Route path="/chat" element={<ChatScreen sessionId={sessionId} />} />
           <Route path="/draft" element={<DraftGeneratorScreen sessionId={sessionId} />} />
           <Route path="/helpers" element={<HelperDirectoryScreen sessionId={sessionId} />} />
