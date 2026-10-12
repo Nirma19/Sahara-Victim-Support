@@ -22,69 +22,128 @@ function applyTheme(t) {
 }
 
 // ─── Utility ──────────────────────────────────────────────────────────────────
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
 const fmtDate = (iso) => {
   if (!iso) return '—';
-  try { return new Date(iso).toLocaleString(); } catch { return iso; }
+  try {
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return iso;
+    const day = d.getDate();
+    const month = MONTHS[d.getMonth()];
+    const year = d.getFullYear();
+    let hours = d.getHours();
+    const minutes = String(d.getMinutes()).padStart(2, '0');
+    const ampm = hours >= 12 ? 'PM' : 'AM';
+    hours = hours % 12;
+    hours = hours ? hours : 12;
+    return `${day} ${month} ${year}, ${hours}:${minutes} ${ampm}`;
+  } catch {
+    return iso;
+  }
 };
+
 const stars = (r) => {
   if (!r) return '—';
   const n = Number(r);
   return isNaN(n) ? String(r) : '★'.repeat(n) + '☆'.repeat(Math.max(0, 5 - n));
 };
-const shortId = (id) => {
-  if (!id) return '—';
-  const s = String(id).trim();
-  return s.length > 8 ? s.substring(0, 8) : s;
+
+const getHelperLocation = (info) => {
+  if (!info) return '';
+  const city = (info.city || '').trim();
+  const state = (info.state || '').trim();
+  if (city && state) {
+    return `${city}, ${state}`;
+  }
+  return '';
 };
 
-// ─── Helper Name & Short ID Cell Component ─────────────────────────────────────
-function HelperNameCell({ helperId, helperNames = {}, onSelectHelper }) {
-  if (!helperId) return <span>—</span>;
-  const name = helperNames[helperId];
-  const sid = shortId(helperId);
+// ─── Helper Name & Location Cell Component ─────────────────────────────────────
+function HelperNameCell({ helperId, helperLookup = {}, fallbackHelper = null, onSelectHelper }) {
+  if (!helperId && !fallbackHelper) return <span>—</span>;
+  const fromLookup = helperId ? helperLookup[helperId] : null;
+  const name = fromLookup?.name || fallbackHelper?.name || fallbackHelper?.full_name || '—';
+  const city = fromLookup?.city ?? fallbackHelper?.city;
+  const state = fromLookup?.state ?? fallbackHelper?.state;
+  const location = getHelperLocation({ city, state });
+
+  const isClickable = Boolean(onSelectHelper && helperId);
+
+  const innerContent = (
+    <>
+      <span
+        style={{
+          fontWeight: '600',
+          color: isClickable ? '#818cf8' : 'inherit',
+          textDecoration: isClickable ? 'underline dotted' : 'none',
+          textUnderlineOffset: '2px',
+          lineHeight: 1.25,
+        }}
+      >
+        {name}
+      </span>
+      {location ? (
+        <span
+          style={{
+            fontSize: '0.75rem',
+            color: 'var(--text-muted, #94a3b8)',
+            marginTop: '2px',
+            lineHeight: 1.2,
+            textDecoration: 'none',
+            fontWeight: 'normal',
+          }}
+        >
+          {location}
+        </span>
+      ) : null}
+    </>
+  );
+
+  if (isClickable) {
+    return (
+      <button
+        type="button"
+        className="admin-helper-id-link"
+        onClick={() => onSelectHelper(helperId)}
+        style={{
+          textAlign: 'left',
+          display: 'inline-flex',
+          flexDirection: 'column',
+          alignItems: 'flex-start',
+          background: 'transparent',
+          border: 'none',
+          cursor: 'pointer',
+          padding: 0,
+          fontFamily: 'inherit',
+        }}
+      >
+        {innerContent}
+      </button>
+    );
+  }
 
   return (
-    <button
-      type="button"
-      className="admin-helper-id-link"
-      onClick={() => onSelectHelper && onSelectHelper(helperId)}
+    <div
       style={{
-        textAlign: 'left',
         display: 'inline-flex',
         flexDirection: 'column',
         alignItems: 'flex-start',
-        background: 'transparent',
-        border: 'none',
-        cursor: 'pointer',
-        padding: 0,
+        textAlign: 'left',
       }}
-      title={`Helper ID: ${helperId}`}
     >
-      {name ? (
-        <>
-          <span style={{ fontWeight: '600', color: '#818cf8', textDecoration: 'underline dotted', textUnderlineOffset: '2px', lineHeight: 1.25 }}>
-            {name}
-          </span>
-          <span className="cell-mono" style={{ fontSize: '0.72rem', color: 'var(--text-muted, #94a3b8)', marginTop: '2px', textDecoration: 'none' }}>
-            {sid}
-          </span>
-        </>
-      ) : (
-        <span className="cell-mono" style={{ textDecoration: 'underline dotted', textUnderlineOffset: '2px' }}>
-          {sid}
-        </span>
-      )}
-    </button>
+      {innerContent}
+    </div>
   );
 }
 
 // ─── Helper History Modal ─────────────────────────────────────────────────────
-function HelperHistoryModal({ helperId, helperNames = {}, adminKey, onClose }) {
+function HelperHistoryModal({ helperId, helperLookup = {}, adminKey, onClose }) {
   const [flagged, setFlagged] = useState([]);
   const [feedback, setFeedback] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [resolvedName, setResolvedName] = useState(helperNames[helperId] || '');
+  const [resolvedHelper, setResolvedHelper] = useState(helperLookup[helperId] || null);
 
   useEffect(() => {
     let cancelled = false;
@@ -94,7 +153,9 @@ function HelperHistoryModal({ helperId, helperNames = {}, adminKey, onClose }) {
         const [fr, fbr, hr] = await Promise.all([
           adminFetch('/api/admin/flagged-messages', adminKey),
           adminFetch('/api/admin/helper-feedback', adminKey),
-          !resolvedName ? adminFetch('/api/admin/helpers', adminKey) : Promise.resolve(null),
+          (!resolvedHelper?.name || !resolvedHelper?.city || !resolvedHelper?.state)
+            ? adminFetch('/api/admin/helpers', adminKey)
+            : Promise.resolve(null),
         ]);
         if (cancelled) return;
         const fd = fr.ok ? await fr.json() : [];
@@ -112,28 +173,35 @@ function HelperHistoryModal({ helperId, helperNames = {}, adminKey, onClose }) {
           const hd = await hr.json();
           const hl = Array.isArray(hd) ? hd : hd.helpers || [];
           const found = hl.find(h => String(h.helper_id || h.id) === String(helperId));
-          if (found && (found.name || found.full_name)) {
-            setResolvedName(found.name || found.full_name);
+          if (found) {
+            setResolvedHelper({
+              name: found.name || found.full_name || '',
+              city: found.city || '',
+              state: found.state || '',
+            });
           }
         }
       } catch { if (!cancelled) setError('Failed to load helper history.'); }
       if (!cancelled) setLoading(false);
     })();
     return () => { cancelled = true; };
-  }, [helperId, adminKey, resolvedName]);
+  }, [helperId, adminKey, resolvedHelper]);
 
-  const displayName = helperNames[helperId] || resolvedName;
-  const sid = shortId(helperId);
+  const helperInfo = helperLookup[helperId] || resolvedHelper;
+  const displayName = helperInfo?.name || 'Helper';
+  const location = getHelperLocation(helperInfo);
 
   return (
     <div className="admin-modal-overlay" onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="admin-modal">
         <div className="admin-modal-header">
           <div>
-            <h2 className="admin-modal-title">{displayName || sid}</h2>
-            <span className="cell-mono" style={{ fontSize: '0.8rem', color: 'var(--text-muted, #9ca3af)', display: 'block', marginTop: '2px' }}>
-              ID: {sid}
-            </span>
+            <h2 className="admin-modal-title">{displayName}</h2>
+            {location ? (
+              <span style={{ fontSize: '0.8rem', color: 'var(--text-muted, #9ca3af)', display: 'block', marginTop: '2px' }}>
+                {location}
+              </span>
+            ) : null}
           </div>
           <button className="admin-modal-close" onClick={onClose}>✕</button>
         </div>
@@ -335,7 +403,7 @@ function AuthGate({ onAuth, theme, toggleTheme }) {
 }
 
 // ─── Pending Helper Applications ──────────────────────────────────────────────
-function PendingHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsChanged }) {
+function PendingHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsChanged, helperLookup }) {
   const [helpers, setHelpers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -402,13 +470,7 @@ function PendingHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsChan
               <tr key={id}>
                 <td className="cell-mono" style={{ textAlign: 'center', color: 'var(--text-muted, #94a3b8)' }}>{idx + 1}</td>
                 <td>
-                  {h.helper_id ? (
-                    <button className="admin-helper-id-link" onClick={() => onSelectHelper && onSelectHelper(h.helper_id)}>
-                      {h.name || h.full_name || '—'}
-                    </button>
-                  ) : (
-                    <span className="cell-strong">{h.name || h.full_name || '—'}</span>
-                  )}
+                  <HelperNameCell helperId={id} helperLookup={helperLookup} fallbackHelper={h} onSelectHelper={onSelectHelper} />
                 </td>
                 <td>{h.credential_type || '—'}</td>
                 <td className="cell-mono">{h.credential_number || '—'}</td>
@@ -440,7 +502,7 @@ function PendingHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsChan
 }
 
 // ─── All Helpers Tab (GET /api/admin/helpers) ─────────────────────────────────
-function AllHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsChanged }) {
+function AllHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsChanged, helperLookup }) {
   const [helpers, setHelpers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -490,8 +552,7 @@ function AllHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsChanged 
           <thead>
             <tr>
               <th style={{ width: '40px', textAlign: 'center' }}>#</th>
-              <th>Helper ID</th>
-              <th>Name</th>
+              <th>Helper</th>
               <th>Credential Type</th>
               <th>Credential No.</th>
               <th>Specialty</th>
@@ -509,11 +570,8 @@ function AllHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsChanged 
               <tr key={id}>
                 <td className="cell-mono" style={{ textAlign: 'center', color: 'var(--text-muted, #94a3b8)' }}>{idx + 1}</td>
                 <td>
-                  <button className="admin-helper-id-link" onClick={() => onSelectHelper && onSelectHelper(h.helper_id || id)}>
-                    {h.helper_id || id || '—'}
-                  </button>
+                  <HelperNameCell helperId={id} helperLookup={helperLookup} fallbackHelper={h} onSelectHelper={onSelectHelper} />
                 </td>
-                <td className="cell-strong">{h.name || h.full_name || '—'}</td>
                 <td>{h.credential_type || '—'}</td>
                 <td className="cell-mono">{h.credential_number || '—'}</td>
                 <td>{h.specialty || '—'}</td>
@@ -532,7 +590,7 @@ function AllHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsChanged 
 }
 
 // ─── Verified Helpers ────────────────────────────────────────────────────────
-function VerifiedHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsChanged, helperNames }) {
+function VerifiedHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsChanged, helperLookup }) {
   const [helpers, setHelpers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -590,7 +648,7 @@ function VerifiedHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsCha
               <tr key={id}>
                 <td className="cell-mono" style={{ textAlign: 'center', color: 'var(--text-muted, #94a3b8)' }}>{idx + 1}</td>
                 <td>
-                  <HelperNameCell helperId={id} helperNames={helperNames} onSelectHelper={onSelectHelper} />
+                  <HelperNameCell helperId={id} helperLookup={helperLookup} fallbackHelper={h} onSelectHelper={onSelectHelper} />
                 </td>
                 <td>{h.specialty || '—'}</td>
                 <td>{langs}</td>
@@ -612,7 +670,7 @@ function VerifiedHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsCha
 }
 
 // ─── Flagged Messages ─────────────────────────────────────────────────────────
-function FlaggedMessages({ adminKey, onUnauthorized, onSelectHelper, onCountsChanged, helperNames }) {
+function FlaggedMessages({ adminKey, onUnauthorized, onSelectHelper, onCountsChanged, helperLookup }) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -745,7 +803,7 @@ function FlaggedMessages({ adminKey, onUnauthorized, onSelectHelper, onCountsCha
               <tr key={fid ?? idx} className={isReviewed ? 'row-reviewed' : ''}>
                 <td className="cell-mono" style={{ textAlign: 'center', color: 'var(--text-muted, #94a3b8)' }}>{idx + 1}</td>
                 <td>
-                  <HelperNameCell helperId={item.helper_id} helperNames={helperNames} onSelectHelper={onSelectHelper} />
+                  <HelperNameCell helperId={item.helper_id} helperLookup={helperLookup} onSelectHelper={onSelectHelper} />
                 </td>
                 <td className="cell-mono">{item.session_id || '—'}</td>
                 <td className="cell-message">{item.message || '—'}</td>
@@ -771,7 +829,7 @@ function FlaggedMessages({ adminKey, onUnauthorized, onSelectHelper, onCountsCha
 }
 
 // ─── Helper Feedback ──────────────────────────────────────────────────────────
-function HelperFeedback({ adminKey, onUnauthorized, onSelectHelper, onCountsChanged, helperNames }) {
+function HelperFeedback({ adminKey, onUnauthorized, onSelectHelper, onCountsChanged, helperLookup }) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -812,7 +870,7 @@ function HelperFeedback({ adminKey, onUnauthorized, onSelectHelper, onCountsChan
             <tr key={item.id ?? idx}>
               <td className="cell-mono" style={{ textAlign: 'center', color: 'var(--text-muted, #94a3b8)' }}>{idx + 1}</td>
               <td>
-                <HelperNameCell helperId={item.helper_id} helperNames={helperNames} onSelectHelper={onSelectHelper} />
+                <HelperNameCell helperId={item.helper_id} helperLookup={helperLookup} onSelectHelper={onSelectHelper} />
               </td>
               <td className="cell-mono">{item.session_id || '—'}</td>
               <td className="cell-rating">{stars(item.rating)}</td>
@@ -848,7 +906,7 @@ export default function AdminDashboard() {
     flagged: 0,
     feedback: 0,
   });
-  const [helperNames, setHelperNames] = useState({});
+  const [helperLookup, setHelperLookup] = useState({});
 
   const refreshCountsAndHelpers = useCallback(async () => {
     if (!adminKey) return;
@@ -890,10 +948,16 @@ export default function AdminDashboard() {
         const lookup = {};
         aList.forEach(h => {
           const id = h.helper_id || h.id;
-          const name = h.name || h.full_name;
-          if (id && name) lookup[id] = name;
+          const name = h.name || h.full_name || '';
+          if (id) {
+            lookup[id] = {
+              name,
+              city: h.city || '',
+              state: h.state || '',
+            };
+          }
         });
-        setHelperNames(lookup);
+        setHelperLookup(lookup);
       }
 
       if (verifiedRes.ok) {
@@ -1025,18 +1089,18 @@ export default function AdminDashboard() {
         </aside>
 
         <main className="admin-main">
-          {activeTab === 'pending'     && <PendingHelpers  adminKey={adminKey} onUnauthorized={handleUnauthorized} onSelectHelper={setSelectedHelper} onCountsChanged={refreshCountsAndHelpers} />}
-          {activeTab === 'all_helpers' && <AllHelpers      adminKey={adminKey} onUnauthorized={handleUnauthorized} onSelectHelper={setSelectedHelper} onCountsChanged={refreshCountsAndHelpers} />}
-          {activeTab === 'verified'    && <VerifiedHelpers adminKey={adminKey} onUnauthorized={handleUnauthorized} onSelectHelper={setSelectedHelper} onCountsChanged={refreshCountsAndHelpers} helperNames={helperNames} />}
-          {activeTab === 'flagged'     && <FlaggedMessages adminKey={adminKey} onUnauthorized={handleUnauthorized} onSelectHelper={setSelectedHelper} onCountsChanged={refreshCountsAndHelpers} helperNames={helperNames} />}
-          {activeTab === 'feedback'    && <HelperFeedback  adminKey={adminKey} onUnauthorized={handleUnauthorized} onSelectHelper={setSelectedHelper} onCountsChanged={refreshCountsAndHelpers} helperNames={helperNames} />}
+          {activeTab === 'pending'     && <PendingHelpers  adminKey={adminKey} onUnauthorized={handleUnauthorized} onSelectHelper={setSelectedHelper} onCountsChanged={refreshCountsAndHelpers} helperLookup={helperLookup} />}
+          {activeTab === 'all_helpers' && <AllHelpers      adminKey={adminKey} onUnauthorized={handleUnauthorized} onSelectHelper={setSelectedHelper} onCountsChanged={refreshCountsAndHelpers} helperLookup={helperLookup} />}
+          {activeTab === 'verified'    && <VerifiedHelpers adminKey={adminKey} onUnauthorized={handleUnauthorized} onSelectHelper={setSelectedHelper} onCountsChanged={refreshCountsAndHelpers} helperLookup={helperLookup} />}
+          {activeTab === 'flagged'     && <FlaggedMessages adminKey={adminKey} onUnauthorized={handleUnauthorized} onSelectHelper={setSelectedHelper} onCountsChanged={refreshCountsAndHelpers} helperLookup={helperLookup} />}
+          {activeTab === 'feedback'    && <HelperFeedback  adminKey={adminKey} onUnauthorized={handleUnauthorized} onSelectHelper={setSelectedHelper} onCountsChanged={refreshCountsAndHelpers} helperLookup={helperLookup} />}
         </main>
       </div>
 
       {selectedHelper && (
         <HelperHistoryModal
           helperId={selectedHelper}
-          helperNames={helperNames}
+          helperLookup={helperLookup}
           adminKey={adminKey}
           onClose={() => setSelectedHelper(null)}
         />
