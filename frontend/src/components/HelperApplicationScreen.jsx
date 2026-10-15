@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { UserCheck, Shield, Lock, Copy, Check, Search, AlertCircle, Clock, CheckCircle, XCircle, Loader2, FileBadge, ArrowLeft } from 'lucide-react';
+import { UserCheck, Shield, Lock, Copy, Check, Search, AlertCircle, Clock, CheckCircle, XCircle, Loader2, FileBadge, ArrowLeft, Eye, EyeOff, ChevronDown, ChevronUp } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
 // ─── Indian States and Union Territories (36 Total) ───────────────────────────
@@ -145,6 +145,17 @@ export default function HelperApplicationScreen() {
     city: '',
   });
 
+  // Password state — never persisted outside this component
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState('');
+
+  // Code of Conduct
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [conductExpanded, setConductExpanded] = useState(false);
+
   const [credNumError, setCredNumError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [applyError, setApplyError] = useState('');
@@ -158,6 +169,15 @@ export default function HelperApplicationScreen() {
 
   // Copy state
   const [copied, setCopied] = useState(false);
+
+  // Password validation
+  const validatePasswords = (pw, cpw) => {
+    if (!pw) return 'Please create a password.';
+    if (pw.length < 10) return 'Password must be at least 10 characters.';
+    if (pw.length > 100) return 'Password must be 100 characters or fewer.';
+    if (pw !== cpw) return 'Passwords do not match.';
+    return '';
+  };
 
   // Validate Credential Number
   const validateCredentialNumber = (value) => {
@@ -272,6 +292,20 @@ export default function HelperApplicationScreen() {
       return;
     }
 
+    // 7. Password check
+    const pwErr = validatePasswords(password, confirmPassword);
+    if (pwErr) {
+      setPasswordError(pwErr);
+      setApplyError(pwErr);
+      return;
+    }
+
+    // 8. Terms check
+    if (!acceptedTerms) {
+      setApplyError('You must agree to the Helper Code of Conduct before submitting.');
+      return;
+    }
+
     setSubmitting(true);
 
     const payload = {
@@ -282,6 +316,8 @@ export default function HelperApplicationScreen() {
       languages: formData.languages.trim(),
       state: formData.state.trim(),
       city: formData.city.trim(),
+      password,
+      accepted_terms: true,
     };
 
     try {
@@ -300,6 +336,10 @@ export default function HelperApplicationScreen() {
       }
 
       const data = await response.json();
+      // Clear passwords from memory immediately after successful submit
+      setPassword('');
+      setConfirmPassword('');
+      setAcceptedTerms(false);
       setSubmittedApp(data);
       if (data.helper_id) {
         setStatusInputId(data.helper_id);
@@ -724,13 +764,215 @@ export default function HelperApplicationScreen() {
               </div>
             </div>
 
+            {/* Password Fields */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
+              {/* Create a password */}
+              <div>
+                <label style={{ display: 'block', fontSize: '0.86rem', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '0.4rem' }}>
+                  Create a password <span style={{ color: 'var(--accent-sos)' }}>*</span>
+                </label>
+                <div style={{ position: 'relative' }}>
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    value={password}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (passwordError) setPasswordError(validatePasswords(e.target.value, confirmPassword));
+                    }}
+                    onBlur={() => setPasswordError(validatePasswords(password, confirmPassword))}
+                    placeholder="Minimum 10 characters"
+                    autoComplete="new-password"
+                    required
+                    style={{
+                      width: '100%',
+                      background: 'var(--bg-input)',
+                      border: passwordError ? '1px solid #ef4444' : '1px solid var(--border-subtle)',
+                      borderRadius: '8px',
+                      padding: '0.7rem 2.5rem 0.7rem 0.9rem',
+                      color: 'var(--text-primary)',
+                      fontSize: '0.9rem',
+                      outline: 'none',
+                      boxSizing: 'border-box',
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((p) => !p)}
+                    title={showPassword ? 'Hide password' : 'Show password'}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    style={{
+                      position: 'absolute',
+                      right: '0.65rem',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      background: 'none',
+                      border: 'none',
+                      color: 'var(--text-secondary)',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      padding: '0.25rem',
+                      borderRadius: '4px',
+                    }}
+                  >
+                    {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                  </button>
+                </div>
+              </div>
+
+              {/* Confirm password */}
+              <div>
+                <label style={{ display: 'block', fontSize: '0.86rem', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '0.4rem' }}>
+                  Confirm password <span style={{ color: 'var(--accent-sos)' }}>*</span>
+                </label>
+                <div style={{ position: 'relative' }}>
+                  <input
+                    type={showConfirmPassword ? 'text' : 'password'}
+                    value={confirmPassword}
+                    onChange={(e) => {
+                      setConfirmPassword(e.target.value);
+                      if (passwordError) setPasswordError(validatePasswords(password, e.target.value));
+                    }}
+                    onBlur={() => setPasswordError(validatePasswords(password, confirmPassword))}
+                    placeholder="Re-enter your password"
+                    autoComplete="new-password"
+                    required
+                    style={{
+                      width: '100%',
+                      background: 'var(--bg-input)',
+                      border: passwordError ? '1px solid #ef4444' : '1px solid var(--border-subtle)',
+                      borderRadius: '8px',
+                      padding: '0.7rem 2.5rem 0.7rem 0.9rem',
+                      color: 'var(--text-primary)',
+                      fontSize: '0.9rem',
+                      outline: 'none',
+                      boxSizing: 'border-box',
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword((p) => !p)}
+                    title={showConfirmPassword ? 'Hide password' : 'Show password'}
+                    aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
+                    style={{
+                      position: 'absolute',
+                      right: '0.65rem',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      background: 'none',
+                      border: 'none',
+                      color: 'var(--text-secondary)',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      padding: '0.25rem',
+                      borderRadius: '4px',
+                    }}
+                  >
+                    {showConfirmPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Inline password error */}
+            {passwordError && (
+              <p style={{ color: '#f87171', fontSize: '0.82rem', marginTop: '-0.25rem', fontWeight: '500' }}>
+                ⚠ {passwordError}
+              </p>
+            )}
+
+            {/* Password note */}
+            <p style={{ fontSize: '0.83rem', color: 'var(--text-muted)', lineHeight: 1.5, marginTop: '-0.1rem' }}>
+              You will log in with your Application ID and this password once you are approved. We cannot recover a lost password, so keep it safe.
+            </p>
+
+            {/* Code of Conduct */}
+            <div
+              style={{
+                background: 'rgba(99, 102, 241, 0.06)',
+                border: '1px solid rgba(99, 102, 241, 0.2)',
+                borderRadius: '10px',
+                padding: '1rem 1.1rem',
+              }}
+            >
+              {/* Expandable link */}
+              <button
+                type="button"
+                onClick={() => setConductExpanded((x) => !x)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: 'var(--accent-primary)',
+                  fontSize: '0.86rem',
+                  fontWeight: '600',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.3rem',
+                  padding: 0,
+                  marginBottom: conductExpanded ? '0.85rem' : 0,
+                  textDecoration: 'underline dotted',
+                  textUnderlineOffset: '3px',
+                }}
+              >
+                Read the Code of Conduct
+                {conductExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+              </button>
+
+              {conductExpanded && (
+                <ul
+                  style={{
+                    margin: '0 0 0.9rem 0',
+                    paddingLeft: '1.25rem',
+                    fontSize: '0.84rem',
+                    color: 'var(--text-secondary)',
+                    lineHeight: 1.6,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.3rem',
+                  }}
+                >
+                  <li>I will never ask a person for money, fees or gifts.</li>
+                  <li>I will never ask for photos, or for personal details such as address or workplace.</li>
+                  <li>I will not share my phone number or links, or ask someone to continue on WhatsApp or other apps.</li>
+                  <li>I will not meet anyone in person through this platform.</li>
+                  <li>If a person tells me about abuse of a child, the law may require me to report it to the police or Childline, and I will do so.</li>
+                  <li>I will keep conversations confidential, except where the law requires me to report.</li>
+                  <li>I understand that my messages may be reviewed if they are flagged or reported, and that my access can be removed at any time.</li>
+                </ul>
+              )}
+
+              {/* Checkbox */}
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: '0.65rem',
+                  cursor: 'pointer',
+                  fontSize: '0.88rem',
+                  color: 'var(--text-primary)',
+                  fontWeight: '500',
+                  lineHeight: 1.4,
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={acceptedTerms}
+                  onChange={(e) => setAcceptedTerms(e.target.checked)}
+                  style={{ marginTop: '2px', accentColor: 'var(--accent-primary)', width: '16px', height: '16px', flexShrink: 0, cursor: 'pointer' }}
+                />
+                I agree to the Helper Code of Conduct
+              </label>
+            </div>
+
             {/* Submit Button */}
             <div style={{ marginTop: '0.5rem' }}>
               <button
                 type="submit"
                 className="btn-primary"
-                disabled={submitting}
-                style={{ width: '100%', padding: '0.85rem', fontSize: '0.95rem' }}
+                disabled={submitting || !acceptedTerms}
+                style={{ width: '100%', padding: '0.85rem', fontSize: '0.95rem', opacity: acceptedTerms ? 1 : 0.55, transition: 'opacity 0.2s ease' }}
               >
                 {submitting ? (
                   <>
@@ -822,7 +1064,7 @@ export default function HelperApplicationScreen() {
               borderRadius: '10px',
               padding: '0.9rem 1.25rem',
               maxWidth: '560px',
-              margin: '0 auto 1.5rem',
+              margin: '0 auto 0.85rem',
               fontSize: '0.88rem',
               lineHeight: 1.5,
               textAlign: 'left',
@@ -834,6 +1076,31 @@ export default function HelperApplicationScreen() {
             <Shield size={20} color="#fbbf24" style={{ flexShrink: 0, marginTop: '2px' }} />
             <div>
               Save this Application ID. Applications are reviewed manually by our team. You can check your status below at any time.
+            </div>
+          </div>
+
+          {/* Password reminder */}
+          <div
+            style={{
+              background: 'rgba(99, 102, 241, 0.1)',
+              border: '1px solid rgba(99, 102, 241, 0.3)',
+              color: 'var(--text-primary)',
+              borderRadius: '10px',
+              padding: '0.9rem 1.25rem',
+              maxWidth: '560px',
+              margin: '0 auto 1.5rem',
+              fontSize: '0.88rem',
+              lineHeight: 1.5,
+              textAlign: 'left',
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: '0.65rem',
+            }}
+          >
+            <Lock size={20} color="var(--accent-primary)" style={{ flexShrink: 0, marginTop: '2px' }} />
+            <div>
+              <strong style={{ display: 'block', marginBottom: '0.15rem', color: 'var(--accent-primary)' }}>Remember your password.</strong>
+              You will need both your Application ID and password to log in.
             </div>
           </div>
 

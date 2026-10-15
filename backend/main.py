@@ -15,7 +15,8 @@ from retrieval import retrieve
 from risk_classifier import check_risk
 from draft_intent import wants_draft
 from misuse_guard import handle_intent
-from database import init_db, get_session, Helper, FlaggedMessage, Feedback
+from database import init_db, get_session, Helper, HelperAccount, HelperSession, FlaggedMessage, Feedback
+from security import hash_password, verify_password, new_token, hash_token
 
 load_dotenv()
 client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
@@ -146,6 +147,8 @@ class HelperApplicationRequest(BaseModel):
     languages: str
     city: str = ""
     state: str = ""
+    password: str = ""
+    accepted_terms: bool = False
 
 class HelperReviewRequest(BaseModel):
     helper_id: str
@@ -334,6 +337,10 @@ def validate_application(req):
         bad("City and state are required.")
     if len(req.city) > 60 or len(req.state) > 60:
         bad("City and state must be under 60 characters.")
+    if not (10 <= len(req.password) <= 100):
+        bad("Password must be 10 to 100 characters.")
+    if not req.accepted_terms:
+        bad("You must accept the Helper Code of Conduct.")
 
 @app.post("/api/helper/apply")
 def apply_as_helper(request: HelperApplicationRequest, http_request: Request):
@@ -360,9 +367,72 @@ def apply_as_helper(request: HelperApplicationRequest, http_request: Request):
             apply_ip=http_request.client.host if http_request.client else None,
         )
         session.add(helper)
+        session.add(HelperAccount(
+            helper_id=helper_id,
+            password_hash=hash_password(request.password),
+            terms_accepted_at=time.time()))
         session.commit()
     logger.info(f"New helper application: {helper_id} ({request.specialty})")
     return {"helper_id": helper_id, "status": "pending"}
+
+FAILED_LOGINS = {}
+MAX_FAILED_LOGINS = 5
+LOGIN_WINDOW_SECONDS = 15 * 60
+SESSION_SECONDS = 8 * 60 * 60
+
+class HelperLoginRequest(BaseModel):
+    helper_id: str
+    password: str
+
+def require_helper(authorization: str = Header(None)):
+    """Returns the helper_id for a valid, unexpired login of a verified helper."""
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="Login required")
+    token_hash = hash_token(authorization[7:].strip())
+    with get_session() as session:
+        sess = session.exec(select(HelperSession).where(HelperSession.token_hash == token_hash)).first()
+        if not sess or sess.expires_at < time.time():
+            raise HTTPException(status_code=401, detail="Session expired. Please log in again.")
+        helper = session.exec(select(Helper).where(Helper.helper_id == sess.helper_id)).first()
+        if not helper or helper.status != "verified":
+            raise HTTPException(status_code=403, detail="This helper account is not active.")
+        return helper.helper_id
+
+@app.post("/api/helper/login")
+def helper_login(request: HelperLoginRequest):
+    now = time.time()
+    key = request.helper_id.strip()
+    attempts = [t for t in FAILED_LOGINS.get(key, []) if now - t < LOGIN_WINDOW_SECONDS]
+    if len(attempts) >= MAX_FAILED_LOGINS:
+        raise HTTPException(status_code=429, detail="Too many failed attempts. Try again in 15 minutes.")
+    with get_session() as session:
+        helper = session.exec(select(Helper).where(Helper.helper_id == key)).first()
+        account = session.exec(select(HelperAccount).where(HelperAccount.helper_id == key)).first()
+        ok = bool(helper and account and verify_password(request.password, account.password_hash))
+        if not ok:
+            attempts.append(now)
+            FAILED_LOGINS[key] = attempts
+            raise HTTPException(status_code=401, detail="Invalid Application ID or password.")
+        if helper.status != "verified":
+            raise HTTPException(status_code=403, detail=f"Your application is not approved yet (status: {helper.status}).")
+        FAILED_LOGINS.pop(key, None)
+        for old in session.exec(select(HelperSession).where(HelperSession.expires_at < now)).all():
+            session.delete(old)
+        token = new_token()
+        session.add(HelperSession(token_hash=hash_token(token), helper_id=key, expires_at=now + SESSION_SECONDS))
+        session.commit()
+    return {"token": token, "expires_in": SESSION_SECONDS}
+
+@app.post("/api/helper/logout")
+def helper_logout(authorization: str = Header(None)):
+    if authorization and authorization.lower().startswith("bearer "):
+        token_hash = hash_token(authorization[7:].strip())
+        with get_session() as session:
+            sess = session.exec(select(HelperSession).where(HelperSession.token_hash == token_hash)).first()
+            if sess:
+                session.delete(sess)
+                session.commit()
+    return {"status": "logged out"}
 
 @app.get("/api/helper/status")
 def helper_status(helper_id: str):
@@ -433,7 +503,9 @@ def suggest_helpers(issue: str):
         return candidates
 
 @app.post("/api/helper-message")
-def helper_message(request: HelperMessageRequest):
+def helper_message(request: HelperMessageRequest, auth_helper_id: str = Depends(require_helper)):
+    if request.helper_id != auth_helper_id:
+        raise HTTPException(status_code=403, detail="You can only send messages as yourself.")
     with get_session() as session:
         helper = session.exec(select(Helper).where(Helper.helper_id == request.helper_id)).first()
         if not helper or helper.status != "verified":

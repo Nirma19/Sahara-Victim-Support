@@ -35,6 +35,18 @@ class Feedback(SQLModel, table=True):
     comment: Optional[str] = None
     created_at: datetime = Field(default_factory=utc_now)
 
+class HelperAccount(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    helper_id: str = Field(unique=True, index=True)
+    password_hash: str
+    terms_accepted_at: float = 0.0
+
+class HelperSession(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    token_hash: str = Field(unique=True, index=True)
+    helper_id: str = Field(index=True)
+    expires_at: float
+
 engine = create_engine("sqlite:///sahara.db", connect_args={"check_same_thread": False})
 
 def init_db():
