@@ -147,6 +147,7 @@ class HelperApplicationRequest(BaseModel):
     languages: str
     city: str = ""
     state: str = ""
+    username: str = ""
     password: str = ""
     accepted_terms: bool = False
 
@@ -337,6 +338,10 @@ def validate_application(req):
         bad("City and state are required.")
     if len(req.city) > 60 or len(req.state) > 60:
         bad("City and state must be under 60 characters.")
+    uname = req.username.strip().lower()
+    if (not (4 <= len(uname) <= 30) or not uname.isascii()
+            or not all(c.isalnum() or c in "_." for c in uname)):
+        bad("Username must be 4 to 30 characters: letters, digits, _ or . only.")
     if not (10 <= len(req.password) <= 100):
         bad("Password must be 10 to 100 characters.")
     if not req.accepted_terms:
@@ -354,6 +359,9 @@ def apply_as_helper(request: HelperApplicationRequest, http_request: Request):
                 Helper.status.in_(["pending", "verified"]))).all()
         if any(normalize_credential(h.credential_number) == wanted for h in existing):
             raise HTTPException(status_code=409, detail="An application with this credential is already on file.")
+        if session.exec(select(HelperAccount).where(
+                HelperAccount.username == request.username.strip().lower())).first():
+            raise HTTPException(status_code=409, detail="That username is taken. Please choose another.")
         helper = Helper(
             helper_id=helper_id,
             name=request.name,
@@ -369,6 +377,7 @@ def apply_as_helper(request: HelperApplicationRequest, http_request: Request):
         session.add(helper)
         session.add(HelperAccount(
             helper_id=helper_id,
+            username=request.username.strip().lower(),
             password_hash=hash_password(request.password),
             terms_accepted_at=time.time()))
         session.commit()
@@ -381,7 +390,7 @@ LOGIN_WINDOW_SECONDS = 15 * 60
 SESSION_SECONDS = 8 * 60 * 60
 
 class HelperLoginRequest(BaseModel):
-    helper_id: str
+    username: str
     password: str
 
 def require_helper(authorization: str = Header(None)):
@@ -398,28 +407,36 @@ def require_helper(authorization: str = Header(None)):
             raise HTTPException(status_code=403, detail="This helper account is not active.")
         return helper.helper_id
 
-@app.post("/api/helper/login")
-def helper_login(request: HelperLoginRequest):
+def authenticate_helper(username, password):
+    """Returns (helper_id, status). Raises 401 for bad credentials, 429 after too many tries."""
     now = time.time()
-    key = request.helper_id.strip()
+    key = username.strip().lower()
     attempts = [t for t in FAILED_LOGINS.get(key, []) if now - t < LOGIN_WINDOW_SECONDS]
     if len(attempts) >= MAX_FAILED_LOGINS:
         raise HTTPException(status_code=429, detail="Too many failed attempts. Try again in 15 minutes.")
     with get_session() as session:
-        helper = session.exec(select(Helper).where(Helper.helper_id == key)).first()
-        account = session.exec(select(HelperAccount).where(HelperAccount.helper_id == key)).first()
-        ok = bool(helper and account and verify_password(request.password, account.password_hash))
-        if not ok:
+        account = session.exec(select(HelperAccount).where(HelperAccount.username == key)).first()
+        helper = None
+        if account:
+            helper = session.exec(select(Helper).where(Helper.helper_id == account.helper_id)).first()
+        if not (helper and verify_password(password, account.password_hash)):
             attempts.append(now)
             FAILED_LOGINS[key] = attempts
-            raise HTTPException(status_code=401, detail="Invalid Application ID or password.")
-        if helper.status != "verified":
-            raise HTTPException(status_code=403, detail=f"Your application is not approved yet (status: {helper.status}).")
+            raise HTTPException(status_code=401, detail="Invalid username or password.")
         FAILED_LOGINS.pop(key, None)
+        return helper.helper_id, helper.status
+
+@app.post("/api/helper/login")
+def helper_login(request: HelperLoginRequest):
+    helper_id, status = authenticate_helper(request.username, request.password)
+    if status != "verified":
+        raise HTTPException(status_code=403, detail=f"Your application is not approved yet (status: {status}).")
+    now = time.time()
+    with get_session() as session:
         for old in session.exec(select(HelperSession).where(HelperSession.expires_at < now)).all():
             session.delete(old)
         token = new_token()
-        session.add(HelperSession(token_hash=hash_token(token), helper_id=key, expires_at=now + SESSION_SECONDS))
+        session.add(HelperSession(token_hash=hash_token(token), helper_id=helper_id, expires_at=now + SESSION_SECONDS))
         session.commit()
     return {"token": token, "expires_in": SESSION_SECONDS}
 
@@ -434,13 +451,10 @@ def helper_logout(authorization: str = Header(None)):
                 session.commit()
     return {"status": "logged out"}
 
-@app.get("/api/helper/status")
-def helper_status(helper_id: str):
-    with get_session() as session:
-        helper = session.exec(select(Helper).where(Helper.helper_id == helper_id)).first()
-        if not helper:
-            raise HTTPException(status_code=404, detail="Application not found")
-        return {"status": helper.status}
+@app.post("/api/helper/status")
+def helper_status(request: HelperLoginRequest):
+    _helper_id, status = authenticate_helper(request.username, request.password)
+    return {"status": status}
 
 @app.get("/api/admin/pending-helpers")
 def get_pending_helpers(admin: bool = Depends(require_admin)):

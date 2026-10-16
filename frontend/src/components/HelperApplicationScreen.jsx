@@ -145,6 +145,10 @@ export default function HelperApplicationScreen() {
     city: '',
   });
 
+  // Username state
+  const [username, setUsername] = useState('');
+  const [usernameError, setUsernameError] = useState('');
+
   // Password state — never persisted outside this component
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -159,16 +163,27 @@ export default function HelperApplicationScreen() {
   const [credNumError, setCredNumError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [applyError, setApplyError] = useState('');
-  const [submittedApp, setSubmittedApp] = useState(null); // { helper_id, status }
+  const [submittedApp, setSubmittedApp] = useState(null); // { username, status }
 
   // Status Check State
-  const [statusInputId, setStatusInputId] = useState('');
+  const [statusUsername, setStatusUsername] = useState('');
+  const [statusPassword, setStatusPassword] = useState('');
+  const [showStatusPassword, setShowStatusPassword] = useState(false);
   const [checkingStatus, setCheckingStatus] = useState(false);
   const [statusResult, setStatusResult] = useState(null); // { status } or null
   const [statusError, setStatusError] = useState('');
 
   // Copy state
   const [copied, setCopied] = useState(false);
+
+  // Username validation
+  const validateUsername = (val) => {
+    if (!val) return 'Please choose a username.';
+    if (val.length < 4) return 'Username must be at least 4 characters.';
+    if (val.length > 30) return 'Username must be 30 characters or fewer.';
+    if (!/^[a-z0-9_.]+$/.test(val)) return 'Only lowercase letters, digits, underscore or dot are allowed.';
+    return '';
+  };
 
   // Password validation
   const validatePasswords = (pw, cpw) => {
@@ -292,7 +307,15 @@ export default function HelperApplicationScreen() {
       return;
     }
 
-    // 7. Password check
+    // 7. Username check
+    const unErr = validateUsername(username);
+    if (unErr) {
+      setUsernameError(unErr);
+      setApplyError(unErr);
+      return;
+    }
+
+    // 8. Password check
     const pwErr = validatePasswords(password, confirmPassword);
     if (pwErr) {
       setPasswordError(pwErr);
@@ -300,7 +323,7 @@ export default function HelperApplicationScreen() {
       return;
     }
 
-    // 8. Terms check
+    // 9. Terms check
     if (!acceptedTerms) {
       setApplyError('You must agree to the Helper Code of Conduct before submitting.');
       return;
@@ -316,6 +339,7 @@ export default function HelperApplicationScreen() {
       languages: formData.languages.trim(),
       state: formData.state.trim(),
       city: formData.city.trim(),
+      username: username.trim(),
       password,
       accepted_terms: true,
     };
@@ -330,20 +354,23 @@ export default function HelperApplicationScreen() {
       if (!response.ok) {
         const errData = await response.json().catch(() => ({}));
         const detailMsg = errData.detail || `Server error (${response.status})`;
+        // Surface username-taken error under the username field
+        if (response.status === 409 && detailMsg.toLowerCase().includes('username')) {
+          setUsernameError(detailMsg);
+        }
         setApplyError(detailMsg);
         setSubmitting(false);
         return;
       }
 
       const data = await response.json();
-      // Clear passwords from memory immediately after successful submit
+      // Clear sensitive state immediately after successful submit
       setPassword('');
       setConfirmPassword('');
       setAcceptedTerms(false);
-      setSubmittedApp(data);
-      if (data.helper_id) {
-        setStatusInputId(data.helper_id);
-      }
+      // Store username for confirmation screen
+      setSubmittedApp({ ...data, username: username.trim() });
+      setUsername('');
     } catch (err) {
       setApplyError(err.message || 'Failed to submit application. Please check your connection and try again.');
     } finally {
@@ -356,19 +383,32 @@ export default function HelperApplicationScreen() {
     setStatusError('');
     setStatusResult(null);
 
-    const cleanId = statusInputId.trim();
-    if (!cleanId) {
-      setStatusError('Please enter an Application ID.');
+    if (!statusUsername.trim()) {
+      setStatusError('Please enter your username.');
+      return;
+    }
+    if (!statusPassword) {
+      setStatusError('Please enter your password.');
       return;
     }
 
     setCheckingStatus(true);
 
     try {
-      const response = await fetch(`/api/helper/status?helper_id=${encodeURIComponent(cleanId)}`);
+      const response = await fetch('/api/helper/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: statusUsername.trim(), password: statusPassword }),
+      });
 
-      if (response.status === 404) {
-        setStatusError('Application not found. Check the ID and try again.');
+      if (response.status === 401) {
+        setStatusError('Invalid username or password.');
+        return;
+      }
+
+      if (response.status === 429) {
+        const errData = await response.json().catch(() => ({}));
+        setStatusError(errData.detail || 'Too many attempts. Please try again later.');
         return;
       }
 
@@ -764,6 +804,44 @@ export default function HelperApplicationScreen() {
               </div>
             </div>
 
+            {/* Username Field */}
+            <div>
+              <label style={{ display: 'block', fontSize: '0.86rem', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '0.4rem' }}>
+                Choose a username <span style={{ color: 'var(--accent-sos)' }}>*</span>
+              </label>
+              <input
+                type="text"
+                value={username}
+                onChange={(e) => {
+                  const lower = e.target.value.toLowerCase();
+                  setUsername(lower);
+                  if (usernameError) setUsernameError(validateUsername(lower));
+                }}
+                onBlur={() => setUsernameError(validateUsername(username))}
+                placeholder="e.g. calm_owl_21"
+                autoComplete="username"
+                required
+                style={{
+                  width: '100%',
+                  background: 'var(--bg-input)',
+                  border: usernameError ? '1px solid #ef4444' : '1px solid var(--border-subtle)',
+                  borderRadius: '8px',
+                  padding: '0.7rem 0.9rem',
+                  color: 'var(--text-primary)',
+                  fontSize: '0.9rem',
+                  outline: 'none',
+                }}
+              />
+              <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.35rem', lineHeight: 1.4 }}>
+                This is what you will type to log in. Pick something that does not reveal your real name, for example <code style={{ fontFamily: 'monospace' }}>calm_owl_21</code>. It is never shown to people seeking help.
+              </p>
+              {usernameError && (
+                <p style={{ color: '#f87171', fontSize: '0.82rem', marginTop: '0.35rem', fontWeight: '500' }}>
+                  ⚠ {usernameError}
+                </p>
+              )}
+            </div>
+
             {/* Password Fields */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
               {/* Create a password */}
@@ -884,7 +962,7 @@ export default function HelperApplicationScreen() {
 
             {/* Password note */}
             <p style={{ fontSize: '0.83rem', color: 'var(--text-muted)', lineHeight: 1.5, marginTop: '-0.1rem' }}>
-              You will log in with your Application ID and this password once you are approved. We cannot recover a lost password, so keep it safe.
+              You will log in with your username and this password once you are approved. We cannot recover a lost password, so keep it safe.
             </p>
 
             {/* Code of Conduct */}
@@ -1023,7 +1101,7 @@ export default function HelperApplicationScreen() {
             Thank you for applying to support victims on Sahara. Your credentials have been securely stored for administrator review.
           </p>
 
-          {/* Helper ID Prominent Box */}
+          {/* Username Prominent Box */}
           <div
             style={{
               background: 'var(--bg-input)',
@@ -1036,18 +1114,18 @@ export default function HelperApplicationScreen() {
             }}
           >
             <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: '0.4rem', fontWeight: '600' }}>
-              Your Application ID
+              Your Username
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
               <code style={{ fontFamily: 'monospace', fontSize: '1.2rem', fontWeight: '700', color: 'var(--accent-primary)', letterSpacing: '0.05em' }}>
-                {submittedApp.helper_id}
+                {submittedApp.username}
               </code>
               <button
-                onClick={() => copyToClipboard(submittedApp.helper_id)}
+                onClick={() => copyToClipboard(submittedApp.username)}
                 className="btn-secondary"
                 style={{ padding: '0.35rem 0.75rem', fontSize: '0.8rem' }}
-                title="Copy Application ID"
+                title="Copy username"
               >
                 {copied ? <Check size={14} color="#34d399" /> : <Copy size={14} />}
                 {copied ? 'Copied!' : 'Copy'}
@@ -1055,31 +1133,7 @@ export default function HelperApplicationScreen() {
             </div>
           </div>
 
-          {/* Prominent Mandatory Note */}
-          <div
-            style={{
-              background: 'rgba(245, 158, 11, 0.1)',
-              border: '1px solid rgba(245, 158, 11, 0.3)',
-              color: 'var(--text-primary)',
-              borderRadius: '10px',
-              padding: '0.9rem 1.25rem',
-              maxWidth: '560px',
-              margin: '0 auto 0.85rem',
-              fontSize: '0.88rem',
-              lineHeight: 1.5,
-              textAlign: 'left',
-              display: 'flex',
-              alignItems: 'flex-start',
-              gap: '0.65rem',
-            }}
-          >
-            <Shield size={20} color="#fbbf24" style={{ flexShrink: 0, marginTop: '2px' }} />
-            <div>
-              Save this Application ID. Applications are reviewed manually by our team. You can check your status below at any time.
-            </div>
-          </div>
-
-          {/* Password reminder */}
+          {/* Combined reminder note */}
           <div
             style={{
               background: 'rgba(99, 102, 241, 0.1)',
@@ -1097,10 +1151,10 @@ export default function HelperApplicationScreen() {
               gap: '0.65rem',
             }}
           >
-            <Lock size={20} color="var(--accent-primary)" style={{ flexShrink: 0, marginTop: '2px' }} />
+            <Shield size={20} color="var(--accent-primary)" style={{ flexShrink: 0, marginTop: '2px' }} />
             <div>
-              <strong style={{ display: 'block', marginBottom: '0.15rem', color: 'var(--accent-primary)' }}>Remember your password.</strong>
-              You will need both your Application ID and password to log in.
+              <strong style={{ display: 'block', marginBottom: '0.15rem', color: 'var(--accent-primary)' }}>Remember your username and password.</strong>
+              You will need both to log in. Applications are reviewed manually by our team.
             </div>
           </div>
 
@@ -1124,44 +1178,90 @@ export default function HelperApplicationScreen() {
         </div>
 
         <p style={{ color: 'var(--text-secondary)', fontSize: '0.86rem', marginBottom: '1.25rem' }}>
-          Already applied? Enter your Application ID below to check your current verification status.
+          Already applied? Enter your username and password to check your current verification status.
         </p>
 
         {/* Status Form */}
-        <form onSubmit={handleCheckStatus} style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
-          <input
-            type="text"
-            placeholder="Enter Application ID (UUID)"
-            value={statusInputId}
-            onChange={(e) => setStatusInputId(e.target.value)}
-            style={{
-              flex: 1,
-              minWidth: '260px',
-              background: 'var(--bg-input)',
-              border: '1px solid var(--border-subtle)',
-              borderRadius: '8px',
-              padding: '0.7rem 0.9rem',
-              color: 'var(--text-primary)',
-              fontSize: '0.9rem',
-              fontFamily: 'monospace',
-              outline: 'none',
-            }}
-          />
-          <button
-            type="submit"
-            className="btn-primary"
-            disabled={checkingStatus}
-            style={{ padding: '0.7rem 1.4rem', fontSize: '0.88rem', whiteSpace: 'nowrap' }}
-          >
-            {checkingStatus ? (
-              <>
-                <Loader2 size={16} className="spin" style={{ animation: 'spin 1s linear infinite' }} />
-                Checking...
-              </>
-            ) : (
-              <>Check Status</>
-            )}
-          </button>
+        <form onSubmit={handleCheckStatus} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '1rem' }}>
+          <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+            {/* Username input */}
+            <input
+              type="text"
+              placeholder="Username"
+              value={statusUsername}
+              onChange={(e) => setStatusUsername(e.target.value.toLowerCase())}
+              autoComplete="username"
+              style={{
+                flex: 1,
+                minWidth: '180px',
+                background: 'var(--bg-input)',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: '8px',
+                padding: '0.7rem 0.9rem',
+                color: 'var(--text-primary)',
+                fontSize: '0.9rem',
+                outline: 'none',
+              }}
+            />
+            {/* Password input with eye toggle */}
+            <div style={{ position: 'relative', flex: 1, minWidth: '180px' }}>
+              <input
+                type={showStatusPassword ? 'text' : 'password'}
+                placeholder="Password"
+                value={statusPassword}
+                onChange={(e) => setStatusPassword(e.target.value)}
+                autoComplete="current-password"
+                style={{
+                  width: '100%',
+                  background: 'var(--bg-input)',
+                  border: '1px solid var(--border-subtle)',
+                  borderRadius: '8px',
+                  padding: '0.7rem 2.5rem 0.7rem 0.9rem',
+                  color: 'var(--text-primary)',
+                  fontSize: '0.9rem',
+                  outline: 'none',
+                  boxSizing: 'border-box',
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => setShowStatusPassword((p) => !p)}
+                title={showStatusPassword ? 'Hide password' : 'Show password'}
+                aria-label={showStatusPassword ? 'Hide password' : 'Show password'}
+                style={{
+                  position: 'absolute',
+                  right: '0.65rem',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  background: 'none',
+                  border: 'none',
+                  color: 'var(--text-secondary)',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  padding: '0.25rem',
+                  borderRadius: '4px',
+                }}
+              >
+                {showStatusPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+              </button>
+            </div>
+            <button
+              type="submit"
+              className="btn-primary"
+              disabled={checkingStatus}
+              style={{ padding: '0.7rem 1.4rem', fontSize: '0.88rem', whiteSpace: 'nowrap' }}
+            >
+              {checkingStatus ? (
+                <>
+                  <Loader2 size={16} className="spin" style={{ animation: 'spin 1s linear infinite' }} />
+                  Checking...
+                </>
+              ) : (
+                <>Check Status</>
+              )}
+            </button>
+          </div>
         </form>
 
         {/* Status Error Result (e.g. 404 or empty ID) */}

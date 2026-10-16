@@ -38,6 +38,7 @@ class Feedback(SQLModel, table=True):
 class HelperAccount(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     helper_id: str = Field(unique=True, index=True)
+    username: str = Field(unique=True, index=True)
     password_hash: str
     terms_accepted_at: float = 0.0
 
