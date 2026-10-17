@@ -1,2 +1,4 @@
 index.json
 sahara.db
+reset_test_data.py
+apply_stage2.py

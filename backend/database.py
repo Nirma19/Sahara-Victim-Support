@@ -48,6 +48,25 @@ class HelperSession(SQLModel, table=True):
     helper_id: str = Field(index=True)
     expires_at: float
 
+class Conversation(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    conversation_id: str = Field(unique=True, index=True)
+    helper_id: str = Field(index=True)
+    secret_hash: str
+    status: str = "pending"
+    urgent: bool = False
+    rated: bool = False
+    created_at: float = 0.0
+    last_activity: float = 0.0
+
+class Message(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    conversation_id: str = Field(index=True)
+    sender: str
+    body_enc: str
+    caution: str = ""
+    created_at: float = 0.0
+
 engine = create_engine("sqlite:///sahara.db", connect_args={"check_same_thread": False})
 
 def init_db():

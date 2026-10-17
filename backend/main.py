@@ -3,9 +3,11 @@ import time
 import uuid
 import json
 import logging
+import re
+import secrets
 from datetime import datetime, timedelta, timezone
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Header, Depends, Request
+from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Header, Depends, Request, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from sqlmodel import select
@@ -15,8 +17,8 @@ from retrieval import retrieve
 from risk_classifier import check_risk
 from draft_intent import wants_draft
 from misuse_guard import handle_intent
-from database import init_db, get_session, Helper, HelperAccount, HelperSession, FlaggedMessage, Feedback
-from security import hash_password, verify_password, new_token, hash_token
+from database import init_db, get_session, Helper, HelperAccount, HelperSession, FlaggedMessage, Feedback, Conversation, Message
+from security import hash_password, verify_password, new_token, hash_token, encrypt_text, decrypt_text
 
 load_dotenv()
 client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
@@ -67,6 +69,7 @@ def purge_old_flagged():
 def on_startup():
     init_db()
     purge_old_flagged()
+    purge_old_conversations()
 
 CYBER_HINTS = ("upi", "fraud", "scam", "otp", "hacked", "phishing", "online",
                "cyber", "bank", "transaction", "password", "morphed", "blackmail")
@@ -456,6 +459,364 @@ def helper_status(request: HelperLoginRequest):
     _helper_id, status = authenticate_helper(request.username, request.password)
     return {"status": status}
 
+# ---------- Private conversations (victim <-> verified helper) ----------
+
+PENDING_EXPIRY_SECONDS = 48 * 3600
+CONVERSATION_RETENTION_SECONDS = 30 * 24 * 3600
+MAX_MESSAGE_CHARS = 1000
+MAX_VICTIM_MESSAGES_WHILE_PENDING = 3
+CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+RATE_EVENTS = {}  # kept in memory only, never saved
+
+def rate_limited(key, limit, window_seconds, record=True):
+    now = time.time()
+    events = [t for t in RATE_EVENTS.get(key, []) if now - t < window_seconds]
+    blocked = len(events) >= limit
+    if record and not blocked:
+        events.append(now)
+    RATE_EVENTS[key] = events
+    return blocked
+
+def new_victim_code():
+    raw = "".join(secrets.choice(CODE_ALPHABET) for _ in range(16))
+    return "-".join(raw[i:i + 4] for i in range(0, 16, 4))
+
+def code_hash(code):
+    cleaned = "".join(ch for ch in (code or "").upper() if ch.isalnum())
+    return hash_token(cleaned)
+
+HELPER_FLAG_RULES = [
+    ("money",
+     re.compile(r"\b(pay|paid|payment|fee|fees|charge|charges|upi|paytm|gpay|phonepe|rupees|rs|transfer|advance|deposit|send money)\b", re.I),
+     "Reminder: Sahara helpers never ask for payment. If this message asks for money, do not pay and use Report."),
+    ("contact",
+     re.compile(r"((\+?\d[\s\-]?){10,})|(\S+@\S+\.\S+)|(https?://)|(www\.)|\b(whatsapp|telegram|instagram|signal|snapchat|call me|dm me)\b", re.I),
+     "Reminder: for your safety, do not share your phone number or links, or move to another app. If a helper asks you to, use Report."),
+    ("meeting",
+     re.compile(r"\b(meet me|meet up|meet in person|come to my|visit me|my office|my place|your address|where do you live)\b", re.I),
+     "Reminder: Sahara helpers do not meet people in person through this platform. If asked to meet, use Report."),
+    ("private",
+     re.compile(r"\b(otp|pin|password|cvv|aadhaar|aadhar|nude|naked)\b|send (me )?(a |your )?(photo|pic|picture|selfie|video)", re.I),
+     "Reminder: never share OTPs, passwords or PINs, or intimate photos. If a helper asks for them, use Report."),
+]
+
+def scan_helper_message(text):
+    hits = [(name, caution) for name, pattern, caution in HELPER_FLAG_RULES if pattern.search(text)]
+    return [n for n, _ in hits], " ".join(c for _, c in hits)
+
+def clean_message(text):
+    text = (text or "").strip()
+    if not text:
+        raise HTTPException(status_code=422, detail="Message cannot be empty.")
+    if len(text) > MAX_MESSAGE_CHARS:
+        raise HTTPException(status_code=422, detail=f"Message is too long (max {MAX_MESSAGE_CHARS} characters).")
+    return text
+
+def decrypt_message_row(m):
+    return {"id": m.id, "sender": m.sender, "text": decrypt_text(m.body_enc),
+            "caution": m.caution, "created_at": m.created_at}
+
+def expire_if_stale(convo, session):
+    if convo.status == "pending" and time.time() - convo.created_at > PENDING_EXPIRY_SECONDS:
+        convo.status = "expired"
+        session.add(convo)
+        session.commit()
+
+def get_victim_conversation(session, conversation_id, secret):
+    convo = session.exec(select(Conversation).where(Conversation.conversation_id == conversation_id)).first()
+    if not convo or convo.secret_hash != code_hash(secret):
+        raise HTTPException(status_code=404, detail="Conversation not found. Check your private code.")
+    expire_if_stale(convo, session)
+    return convo
+
+def get_helper_conversation(session, conversation_id, helper_id):
+    convo = session.exec(select(Conversation).where(
+        Conversation.conversation_id == conversation_id,
+        Conversation.helper_id == helper_id)).first()
+    if not convo:
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+    expire_if_stale(convo, session)
+    return convo
+
+def purge_old_conversations():
+    cutoff = time.time() - CONVERSATION_RETENTION_SECONDS
+    deleted = 0
+    with get_session() as session:
+        old = session.exec(select(Conversation).where(Conversation.last_activity < cutoff)).all()
+        for c in old:
+            for m in session.exec(select(Message).where(Message.conversation_id == c.conversation_id)).all():
+                session.delete(m)
+            session.delete(c)
+            deleted += 1
+        session.commit()
+    logger.info(f"Conversation cleanup: deleted {deleted} conversations inactive for 30+ days")
+    return deleted
+
+def fact_check_helper_message(message_id, conversation_id, helper_id, text):
+    # Runs after the reply is delivered. If the check cannot run, nothing is flagged.
+    try:
+        check = check_claim(text)
+    except Exception as e:
+        logger.warning(f"Fact-check skipped: {e}")
+        return
+    if check["verdict"] != "contradicted":
+        if check["verdict"] == "check_failed":
+            logger.warning(f"Fact-check unavailable for message {message_id}")
+        return
+    note = "Part of this message may not match verified information. Please double-check with an official source."
+    with get_session() as session:
+        msg = session.get(Message, message_id)
+        if msg:
+            msg.caution = (msg.caution + " " + note).strip()
+            session.add(msg)
+        session.add(FlaggedMessage(helper_id=helper_id, session_id=conversation_id,
+                                   message=text, explanation=check["explanation"]))
+        session.commit()
+
+class StartConversationRequest(BaseModel):
+    helper_id: str
+    message: str
+    confirmed_adult: bool = False
+
+class VictimSendRequest(BaseModel):
+    secret: str
+    message: str
+
+class VictimFetchRequest(BaseModel):
+    secret: str
+    after_id: int = 0
+
+class VictimSecretRequest(BaseModel):
+    secret: str
+
+class RateConversationRequest(BaseModel):
+    secret: str
+    rating: int
+    comment: str = ""
+
+class ReportRequest(BaseModel):
+    secret: str
+    reason: str = ""
+
+class HelperSendRequest(BaseModel):
+    message: str
+
+# ----- victim side (no login: the private code is the key) -----
+
+@app.post("/api/conversations/start")
+def start_conversation(request: StartConversationRequest, http_request: Request):
+    if not request.confirmed_adult:
+        raise HTTPException(status_code=400, detail="Messaging a helper is for adults (18+). If you are under 18, please call Childline on 1098.")
+    text = clean_message(request.message)
+    ip_key = "start:" + (http_request.client.host if http_request.client else "unknown")
+    if rate_limited(ip_key, 5, 3600, record=False):
+        raise HTTPException(status_code=429, detail="Too many new conversations. Please try again later, or call 181.")
+    urgent = check_risk(text)[0]
+    with get_session() as session:
+        helper = session.exec(select(Helper).where(Helper.helper_id == request.helper_id)).first()
+        if not helper or helper.status != "verified":
+            raise HTTPException(status_code=404, detail="This helper is not available.")
+        code = new_victim_code()
+        now = time.time()
+        conversation_id = secrets.token_hex(8)
+        session.add(Conversation(
+            conversation_id=conversation_id, helper_id=helper.helper_id,
+            secret_hash=code_hash(code), status="pending", urgent=urgent,
+            created_at=now, last_activity=now))
+        session.add(Message(conversation_id=conversation_id, sender="victim",
+                            body_enc=encrypt_text(text), created_at=now))
+        session.commit()
+    RATE_EVENTS.setdefault(ip_key, []).append(time.time())
+    result = {"conversation_id": conversation_id, "secret": code, "status": "pending"}
+    if urgent:
+        result["urgent"] = True
+        result["emergency_banner"] = build_banner(text)
+    return result
+
+@app.post("/api/conversations/{conversation_id}/messages")
+def victim_get_messages(conversation_id: str, request: VictimFetchRequest):
+    with get_session() as session:
+        convo = get_victim_conversation(session, conversation_id, request.secret)
+        rows = session.exec(
+            select(Message)
+            .where(Message.conversation_id == conversation_id, Message.id > request.after_id)
+            .order_by(Message.id)).all()
+        replied = session.exec(
+            select(Message).where(Message.conversation_id == conversation_id,
+                                  Message.sender == "helper")).first() is not None
+        helper = session.exec(select(Helper).where(Helper.helper_id == convo.helper_id)).first()
+        return {
+            "status": convo.status,
+            "can_rate": replied and not convo.rated,
+            "helper": ({"specialty": helper.specialty, "languages": helper.languages} if helper else None),
+            "messages": [decrypt_message_row(m) for m in rows],
+        }
+
+@app.post("/api/conversations/{conversation_id}/send")
+def victim_send(conversation_id: str, request: VictimSendRequest):
+    text = clean_message(request.message)
+    if rate_limited("vsend:" + conversation_id, 20, 600):
+        raise HTTPException(status_code=429, detail="You are sending messages very fast. Please wait a moment.")
+    urgent = check_risk(text)[0]
+    with get_session() as session:
+        convo = get_victim_conversation(session, conversation_id, request.secret)
+        if convo.status in ("declined", "closed", "expired"):
+            raise HTTPException(status_code=409, detail=f"This conversation is {convo.status}. You can start a new one with another helper, or call 181.")
+        if convo.status == "pending":
+            sent = session.exec(select(Message).where(
+                Message.conversation_id == conversation_id, Message.sender == "victim")).all()
+            if len(sent) >= MAX_VICTIM_MESSAGES_WHILE_PENDING:
+                raise HTTPException(status_code=429, detail="Please wait for the helper to reply before sending more.")
+        now = time.time()
+        session.add(Message(conversation_id=conversation_id, sender="victim",
+                            body_enc=encrypt_text(text), created_at=now))
+        convo.last_activity = now
+        if urgent:
+            convo.urgent = True
+        session.add(convo)
+        session.commit()
+    result = {"status": "sent"}
+    if urgent:
+        result["urgent"] = True
+        result["emergency_banner"] = build_banner(text)
+    return result
+
+@app.post("/api/conversations/{conversation_id}/delete")
+def victim_delete(conversation_id: str, request: VictimSecretRequest):
+    with get_session() as session:
+        convo = get_victim_conversation(session, conversation_id, request.secret)
+        for m in session.exec(select(Message).where(Message.conversation_id == conversation_id)).all():
+            session.delete(m)
+        session.delete(convo)
+        session.commit()
+    return {"status": "deleted"}
+
+@app.post("/api/conversations/{conversation_id}/rate")
+def victim_rate(conversation_id: str, request: RateConversationRequest):
+    if not (1 <= request.rating <= 5):
+        raise HTTPException(status_code=422, detail="Rating must be between 1 and 5.")
+    with get_session() as session:
+        convo = get_victim_conversation(session, conversation_id, request.secret)
+        if convo.rated:
+            raise HTTPException(status_code=409, detail="You have already rated this conversation.")
+        replied = session.exec(select(Message).where(
+            Message.conversation_id == conversation_id, Message.sender == "helper")).first() is not None
+        if not replied:
+            raise HTTPException(status_code=409, detail="You can rate a helper after they have replied.")
+        comment = (request.comment or "").strip()[:500]
+        session.add(Feedback(helper_id=convo.helper_id, session_id=conversation_id,
+                             rating=request.rating, comment=comment or None))
+        convo.rated = True
+        session.add(convo)
+        session.commit()
+    return {"status": "recorded"}
+
+@app.post("/api/conversations/{conversation_id}/report")
+def victim_report(conversation_id: str, request: ReportRequest):
+    # Only the last few messages are copied to the admin review list. Admins cannot open conversations.
+    with get_session() as session:
+        convo = get_victim_conversation(session, conversation_id, request.secret)
+        rows = session.exec(
+            select(Message).where(Message.conversation_id == conversation_id)
+            .order_by(Message.id.desc()).limit(6)).all()
+        context = "\n".join(f"[{m.sender}] {decrypt_text(m.body_enc)}" for m in reversed(rows))
+        reason = (request.reason or "").strip()[:300]
+        session.add(FlaggedMessage(
+            helper_id=convo.helper_id, session_id=conversation_id, message=context,
+            explanation="Reported by the person talking to this helper. " + (("Reason: " + reason) if reason else "No reason given.")))
+        session.commit()
+    return {"status": "reported"}
+
+# ----- helper side (needs a helper login) -----
+
+@app.get("/api/helper/me")
+def helper_me(helper_id: str = Depends(require_helper)):
+    with get_session() as session:
+        helper = session.exec(select(Helper).where(Helper.helper_id == helper_id)).first()
+        return {"helper_id": helper.helper_id, "name": helper.name,
+                "specialty": helper.specialty, "languages": helper.languages}
+
+@app.get("/api/helper/conversations")
+def helper_conversations(helper_id: str = Depends(require_helper)):
+    with get_session() as session:
+        convos = session.exec(
+            select(Conversation).where(Conversation.helper_id == helper_id)
+            .order_by(Conversation.last_activity.desc())).all()
+        result = []
+        for c in convos:
+            expire_if_stale(c, session)
+            first = session.exec(
+                select(Message).where(Message.conversation_id == c.conversation_id)
+                .order_by(Message.id)).first()
+            preview = decrypt_text(first.body_enc)[:80] if first else ""
+            result.append({"conversation_id": c.conversation_id, "status": c.status,
+                           "urgent": c.urgent, "last_activity": c.last_activity,
+                           "preview": preview})
+        return result
+
+@app.get("/api/helper/conversations/{conversation_id}")
+def helper_get_conversation(conversation_id: str, after_id: int = 0,
+                            helper_id: str = Depends(require_helper)):
+    with get_session() as session:
+        convo = get_helper_conversation(session, conversation_id, helper_id)
+        rows = session.exec(
+            select(Message)
+            .where(Message.conversation_id == conversation_id, Message.id > after_id)
+            .order_by(Message.id)).all()
+        return {"status": convo.status, "urgent": convo.urgent,
+                "messages": [decrypt_message_row(m) for m in rows]}
+
+@app.post("/api/helper/conversations/{conversation_id}/send")
+def helper_send(conversation_id: str, request: HelperSendRequest,
+                background_tasks: BackgroundTasks,
+                helper_id: str = Depends(require_helper)):
+    text = clean_message(request.message)
+    if rate_limited("hsend:" + helper_id, 60, 600):
+        raise HTTPException(status_code=429, detail="You are sending messages very fast. Please wait a moment.")
+    with get_session() as session:
+        convo = get_helper_conversation(session, conversation_id, helper_id)
+        if convo.status in ("declined", "closed", "expired"):
+            raise HTTPException(status_code=409, detail=f"This conversation is {convo.status}.")
+        flags, caution = scan_helper_message(text)
+        now = time.time()
+        msg = Message(conversation_id=conversation_id, sender="helper",
+                      body_enc=encrypt_text(text), caution=caution, created_at=now)
+        session.add(msg)
+        convo.status = "active"
+        convo.last_activity = now
+        session.add(convo)
+        if flags:
+            session.add(FlaggedMessage(
+                helper_id=helper_id, session_id=conversation_id, message=text,
+                explanation="Automatic safety check: " + ", ".join(flags)))
+        session.commit()
+        message_id = msg.id
+    if len(text) >= 40:
+        background_tasks.add_task(fact_check_helper_message, message_id, conversation_id, helper_id, text)
+    return {"status": "sent", "message_id": message_id, "caution": caution}
+
+@app.post("/api/helper/conversations/{conversation_id}/decline")
+def helper_decline(conversation_id: str, helper_id: str = Depends(require_helper)):
+    with get_session() as session:
+        convo = get_helper_conversation(session, conversation_id, helper_id)
+        if convo.status != "pending":
+            raise HTTPException(status_code=409, detail="Only a pending request can be declined.")
+        convo.status = "declined"
+        session.add(convo)
+        session.commit()
+    return {"status": "declined"}
+
+@app.post("/api/helper/conversations/{conversation_id}/close")
+def helper_close(conversation_id: str, helper_id: str = Depends(require_helper)):
+    with get_session() as session:
+        convo = get_helper_conversation(session, conversation_id, helper_id)
+        if convo.status != "active":
+            raise HTTPException(status_code=409, detail="Only an active conversation can be closed.")
+        convo.status = "closed"
+        session.add(convo)
+        session.commit()
+    return {"status": "closed"}
+
 @app.get("/api/admin/pending-helpers")
 def get_pending_helpers(admin: bool = Depends(require_admin)):
     with get_session() as session:
@@ -551,7 +912,7 @@ def get_flagged_messages(admin: bool = Depends(require_admin)):
 
 @app.post("/api/admin/purge-old")
 def admin_purge_old(admin: bool = Depends(require_admin)):
-    return {"deleted": purge_old_flagged(), "retention_days": RETENTION_DAYS}
+    return {"deleted": purge_old_flagged(), "conversations_deleted": purge_old_conversations(), "retention_days": RETENTION_DAYS}
 
 @app.post("/api/admin/mark-reviewed")
 def mark_reviewed(flagged_id: int, admin: bool = Depends(require_admin)):
