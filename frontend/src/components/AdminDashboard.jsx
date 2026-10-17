@@ -137,6 +137,67 @@ function HelperNameCell({ helperId, helperLookup = {}, fallbackHelper = null, on
   );
 }
 
+// ─── Confirmation Modal ──────────────────────────────────────────────────────
+function ConfirmModal({ title, message, confirmLabel, confirmClassName, onConfirm, onCancel }) {
+  return (
+    <div
+      className="admin-modal-overlay"
+      onClick={e => e.target === e.currentTarget && onCancel()}
+      style={{ zIndex: 1100 }}
+    >
+      <div
+        className="admin-modal"
+        style={{
+          maxWidth: '420px',
+          padding: '2rem',
+          textAlign: 'center',
+          borderRadius: '16px',
+        }}
+      >
+        <div style={{ fontSize: '2rem', marginBottom: '0.75rem' }}>⚠️</div>
+        {title && (
+          <h2
+            style={{
+              fontSize: '1.1rem',
+              fontWeight: '700',
+              marginBottom: '0.5rem',
+              color: 'var(--text-primary, #f1f5f9)',
+            }}
+          >
+            {title}
+          </h2>
+        )}
+        <p
+          style={{
+            fontSize: '0.9rem',
+            color: 'var(--text-secondary, #94a3b8)',
+            lineHeight: 1.55,
+            marginBottom: '1.5rem',
+          }}
+        >
+          {message}
+        </p>
+        <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'center' }}>
+          <button
+            className="admin-btn-ghost"
+            onClick={onCancel}
+            style={{ minWidth: '90px' }}
+          >
+            Cancel
+          </button>
+          <button
+            className={confirmClassName || 'admin-btn-revoke'}
+            onClick={onConfirm}
+            style={{ minWidth: '90px' }}
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ─── Helper History Modal ─────────────────────────────────────────────────────
 function HelperHistoryModal({ helperId, helperLookup = {}, adminKey, onClose }) {
   const [flagged, setFlagged] = useState([]);
@@ -423,6 +484,8 @@ function PendingHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsChan
 
   useEffect(() => { load(); }, [load]);
 
+  const [confirmReject, setConfirmReject] = useState(null); // { id, name }
+
   const review = async (helper_id, approve) => {
     setActionStates(s => ({ ...s, [helper_id]: 'pending' }));
     try {
@@ -437,7 +500,26 @@ function PendingHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsChan
     } catch { setActionStates(s => ({ ...s, [helper_id]: 'error' })); }
   };
 
+  const handleRejectClick = (id, name) => {
+    setConfirmReject({ id, name });
+  };
+
   return (
+    <>
+    {confirmReject && (
+      <ConfirmModal
+        title={`Reject ${confirmReject.name}?`}
+        message={`Revoke ${confirmReject.name}? They will disappear from the public directory and will not be able to log in. You can restore them later from All Helpers.`}
+        confirmLabel="Reject"
+        confirmClassName="admin-btn-reject"
+        onCancel={() => setConfirmReject(null)}
+        onConfirm={() => {
+          const id = confirmReject.id;
+          setConfirmReject(null);
+          review(id, false);
+        }}
+      />
+    )}
     <section className="admin-section">
       <div className="admin-section-header">
         <h2 className="admin-section-title"><span className="admin-section-dot dot-amber" />Pending Helper Applications</h2>
@@ -465,6 +547,7 @@ function PendingHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsChan
           <tbody>{helpers.map((h, idx) => {
             const id = h.helper_id ?? h.id;
             const st = actionStates[id];
+            const name = h.name || h.full_name || 'this helper';
             const langs = Array.isArray(h.languages) ? h.languages.join(', ') : h.languages || '—';
             return (
               <tr key={id}>
@@ -486,7 +569,7 @@ function PendingHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsChan
                         <button className="admin-btn-approve" disabled={st === 'pending'} onClick={() => review(id, true)} id={`approve-helper-${id}`}>
                           {st === 'pending' ? '…' : '✓ Approve'}
                         </button>
-                        <button className="admin-btn-reject" disabled={st === 'pending'} onClick={() => review(id, false)} id={`reject-helper-${id}`}>
+                        <button className="admin-btn-reject" disabled={st === 'pending'} onClick={() => handleRejectClick(id, name)} id={`reject-helper-${id}`}>
                           {st === 'pending' ? '…' : '✗ Reject'}
                         </button>
                       </div>
@@ -498,14 +581,24 @@ function PendingHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsChan
         </table></div>
       )}
     </section>
+    </>
   );
 }
 
 // ─── All Helpers Tab (GET /api/admin/helpers) ─────────────────────────────────
+const ALL_HELPERS_FILTERS = [
+  { key: 'verified', label: 'Active' },
+  { key: 'pending',  label: 'Pending' },
+  { key: 'rejected', label: 'Revoked / Rejected' },
+  { key: 'all',      label: 'All' },
+];
+
 function AllHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsChanged, helperLookup }) {
   const [helpers, setHelpers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [filter, setFilter] = useState('verified'); // default: Active
+  const [restoreStates, setRestoreStates] = useState({});
 
   const load = useCallback(async () => {
     setLoading(true); setError('');
@@ -521,6 +614,33 @@ function AllHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsChanged,
 
   useEffect(() => { load(); }, [load]);
 
+  const restore = async (helper_id) => {
+    setRestoreStates(s => ({ ...s, [helper_id]: 'pending' }));
+    try {
+      const res = await adminFetch('/api/admin/review-helper', adminKey, {
+        method: 'POST', body: JSON.stringify({ helper_id, approve: true }),
+      });
+      if (res.status === 401) { onUnauthorized(); return; }
+      if (!res.ok) { setRestoreStates(s => ({ ...s, [helper_id]: 'error' })); return; }
+      // Update local status to 'verified' so it moves out of rejected filter
+      setHelpers(prev => prev.map(h =>
+        (h.helper_id ?? h.id) === helper_id ? { ...h, status: 'verified' } : h
+      ));
+      setRestoreStates(s => ({ ...s, [helper_id]: 'done' }));
+      if (onCountsChanged) onCountsChanged();
+    } catch { setRestoreStates(s => ({ ...s, [helper_id]: 'error' })); }
+  };
+
+  // Counts per status group
+  const counts = {
+    verified: helpers.filter(h => h.status === 'verified').length,
+    pending:  helpers.filter(h => h.status === 'pending').length,
+    rejected: helpers.filter(h => h.status === 'rejected').length,
+    all:      helpers.length,
+  };
+
+  const filtered = filter === 'all' ? helpers : helpers.filter(h => h.status === filter);
+
   const renderStatusBadge = (status) => {
     switch (status) {
       case 'verified':
@@ -528,7 +648,7 @@ function AllHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsChanged,
       case 'pending':
         return <span className="admin-badge badge-pending">Pending</span>;
       case 'rejected':
-        return <span className="admin-badge badge-error">Rejected</span>;
+        return <span className="admin-badge badge-revoked">Revoked / Rejected</span>;
       default:
         return <span className="admin-badge">{status || '—'}</span>;
     }
@@ -544,10 +664,63 @@ function AllHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsChanged,
         </h2>
         <button className="admin-btn-ghost" onClick={() => { load(); if (onCountsChanged) onCountsChanged(); }} disabled={loading}>↻ Refresh</button>
       </div>
+
+      {/* Filter chips */}
+      {!loading && (
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
+          {ALL_HELPERS_FILTERS.map(f => (
+            <button
+              key={f.key}
+              onClick={() => setFilter(f.key)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.4rem',
+                padding: '0.3rem 0.85rem',
+                borderRadius: '9999px',
+                fontSize: '0.82rem',
+                fontWeight: '600',
+                cursor: 'pointer',
+                border: filter === f.key
+                  ? '1.5px solid var(--accent, #818cf8)'
+                  : '1.5px solid var(--border-subtle, rgba(255,255,255,0.12))',
+                background: filter === f.key
+                  ? 'rgba(129, 140, 248, 0.15)'
+                  : 'rgba(255,255,255,0.04)',
+                color: filter === f.key
+                  ? 'var(--accent, #818cf8)'
+                  : 'var(--text-secondary, #94a3b8)',
+                transition: 'all 0.15s ease',
+              }}
+            >
+              {f.label}
+              <span
+                style={{
+                  background: filter === f.key
+                    ? 'rgba(129,140,248,0.25)'
+                    : 'rgba(255,255,255,0.08)',
+                  color: filter === f.key
+                    ? 'var(--accent, #818cf8)'
+                    : 'var(--text-muted, #64748b)',
+                  borderRadius: '9999px',
+                  padding: '0.05rem 0.45rem',
+                  fontSize: '0.72rem',
+                  fontWeight: '700',
+                  minWidth: '1.4rem',
+                  textAlign: 'center',
+                }}
+              >
+                {counts[f.key]}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+
       {loading && <div className="admin-loader">Loading…</div>}
       {error && <div className="admin-error-bar">{error}</div>}
-      {!loading && !error && helpers.length === 0 && <div className="admin-empty">No helper records found.</div>}
-      {!loading && helpers.length > 0 && (
+      {!loading && !error && filtered.length === 0 && <div className="admin-empty">No helper records found.</div>}
+      {!loading && filtered.length > 0 && (
         <div className="admin-table-wrap"><table className="admin-table">
           <thead>
             <tr>
@@ -561,13 +734,19 @@ function AllHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsChanged,
               <th>State</th>
               <th>Status</th>
               <th>Application IP</th>
+              {filter === 'rejected' || filter === 'all' ? <th className="col-actions">Action</th> : null}
             </tr>
           </thead>
-          <tbody>{helpers.map((h, idx) => {
+          <tbody>{filtered.map((h, idx) => {
             const id = h.helper_id ?? h.id;
             const langs = Array.isArray(h.languages) ? h.languages.join(', ') : h.languages || '—';
+            const isRevoked = h.status === 'rejected';
+            const rst = restoreStates[id];
             return (
-              <tr key={id}>
+              <tr
+                key={id}
+                style={isRevoked ? { opacity: 0.45, filter: 'grayscale(0.4)' } : undefined}
+              >
                 <td className="cell-mono" style={{ textAlign: 'center', color: 'var(--text-muted, #94a3b8)' }}>{idx + 1}</td>
                 <td>
                   <HelperNameCell helperId={id} helperLookup={helperLookup} fallbackHelper={h} onSelectHelper={onSelectHelper} />
@@ -580,6 +759,25 @@ function AllHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsChanged,
                 <td>{h.state || '—'}</td>
                 <td>{renderStatusBadge(h.status)}</td>
                 <td className="cell-mono">{h.apply_ip || '—'}</td>
+                {(filter === 'rejected' || filter === 'all') && (
+                  <td>
+                    {isRevoked && (
+                      rst === 'done'
+                        ? <span className="admin-badge badge-done">Restored</span>
+                        : rst === 'error'
+                          ? <span className="admin-badge badge-error">Failed</span>
+                          : <button
+                              className="admin-btn-approve"
+                              disabled={rst === 'pending'}
+                              onClick={() => restore(id)}
+                              id={`restore-helper-${id}`}
+                              style={{ whiteSpace: 'nowrap' }}
+                            >
+                              {rst === 'pending' ? '…' : '↩ Restore'}
+                            </button>
+                    )}
+                  </td>
+                )}
               </tr>
             );
           })}</tbody>
@@ -610,6 +808,8 @@ function VerifiedHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsCha
 
   useEffect(() => { load(); }, [load]);
 
+  const [confirmRevoke, setConfirmRevoke] = useState(null); // { id, name }
+
   const revoke = async (helper_id) => {
     setRevokeStates(s => ({ ...s, [helper_id]: 'pending' }));
     try {
@@ -624,7 +824,26 @@ function VerifiedHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsCha
     } catch { setRevokeStates(s => ({ ...s, [helper_id]: 'error' })); }
   };
 
+  const handleRevokeClick = (id, name) => {
+    setConfirmRevoke({ id, name });
+  };
+
   return (
+    <>
+    {confirmRevoke && (
+      <ConfirmModal
+        title={`Revoke ${confirmRevoke.name}?`}
+        message={`Revoke ${confirmRevoke.name}? They will disappear from the public directory and will not be able to log in. You can restore them later from All Helpers.`}
+        confirmLabel="Revoke"
+        confirmClassName="admin-btn-revoke"
+        onCancel={() => setConfirmRevoke(null)}
+        onConfirm={() => {
+          const id = confirmRevoke.id;
+          setConfirmRevoke(null);
+          revoke(id);
+        }}
+      />
+    )}
     <section className="admin-section">
       <div className="admin-section-header">
         <h2 className="admin-section-title">
@@ -643,6 +862,7 @@ function VerifiedHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsCha
           <tbody>{helpers.map((h, idx) => {
             const id = h.helper_id ?? h.id;
             const st = revokeStates[id];
+            const name = h.name || h.full_name || 'this helper';
             const langs = Array.isArray(h.languages) ? h.languages.join(', ') : h.languages || '—';
             return (
               <tr key={id}>
@@ -655,7 +875,7 @@ function VerifiedHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsCha
                 <td>
                   {st === 'done' ? <span className="admin-badge badge-revoked">Revoked</span>
                     : st === 'error' ? <span className="admin-badge badge-error">Failed</span>
-                    : <button className="admin-btn-revoke" disabled={st === 'pending'} onClick={() => revoke(id)} id={`revoke-helper-${id}`}>
+                    : <button className="admin-btn-revoke" disabled={st === 'pending'} onClick={() => handleRevokeClick(id, name)} id={`revoke-helper-${id}`}>
                         {st === 'pending' ? '…' : '⊘ Revoke'}
                       </button>
                   }
@@ -666,6 +886,7 @@ function VerifiedHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsCha
         </table></div>
       )}
     </section>
+    </>
   );
 }
 
