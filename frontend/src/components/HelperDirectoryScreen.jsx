@@ -141,15 +141,24 @@ function StartConversationModal({ helper, onClose }) {
 
   // ── Close on backdrop ──
   const handleBackdropClick = (e) => {
+    if (codeData) return; // never close while the private code is on screen
     if (e.target === e.currentTarget) onClose();
   };
 
   // ── Escape key ──
   React.useEffect(() => {
-    const handler = (e) => { if (e.key === 'Escape') onClose(); };
+    const handler = (e) => { if (e.key === 'Escape' && !codeData) onClose(); };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [onClose]);
+  }, [onClose, codeData]);
+
+  // Warn before a refresh or tab close while the private code is on screen
+  React.useEffect(() => {
+    if (!codeData) return undefined;
+    const warn = (e) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [codeData]);
 
   return (
     <div className="convo-modal-overlay" onClick={handleBackdropClick} role="dialog" aria-modal="true">
@@ -250,7 +259,7 @@ function StartConversationModal({ helper, onClose }) {
                   </h3>
                 </div>
                 <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', fontFamily: 'monospace' }}>
-                  {helper.specialty} · ID {helper.helper_id.substring(0, 8)}
+                  {helper.specialty}
                 </p>
               </div>
               <button
@@ -546,9 +555,7 @@ export default function HelperDirectoryScreen() {
                   <span className="badge badge-emerald">
                     <ShieldCheck size={14} /> Verified Specialist
                   </span>
-                  <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontFamily: 'monospace' }}>
-                    ID: {h.helper_id.substring(0, 8)}
-                  </span>
+
                 </div>
 
                 {/* Specialty */}

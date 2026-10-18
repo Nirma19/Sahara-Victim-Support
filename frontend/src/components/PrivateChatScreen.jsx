@@ -1,71 +1,154 @@
 import React, { useState, useContext, useEffect, useRef, useCallback } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import {
-  Lock, KeyRound, Loader2, LockKeyhole, CheckCircle2, AlertTriangle,
-  Star, Flag, Trash2, LogOut, ShieldAlert, Send,
-  Clock, Users,
+  LockKeyhole, Send, Loader2, AlertTriangle, ShieldAlert,
+  Star, Flag, Trash2, LogOut,
 } from 'lucide-react';
 import { ConversationContext } from '../App';
 
-// ─── Helpers ──────────────────────────────────────────────────────────────────
+// The conversation id and the private code live ONLY in React memory
+// (ConversationContext). They are never written to localStorage,
+// sessionStorage, cookies, the URL or the console.
 
-function fmtTime(unixSec) {
-  const d = new Date(unixSec * 1000);
-  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const ENDED = ['declined', 'closed', 'expired'];
+const MAX_CHARS = 1000;
+
+const STATUS_LABEL = {
+  pending: 'Waiting for the helper',
+  active: 'Active',
+  declined: 'Ended',
+  closed: 'Ended',
+  expired: 'Ended',
+};
+
+function detailText(detail, fallback) {
+  return typeof detail === 'string' && detail ? detail : fallback;
 }
 
-function fmtDate(unixSec) {
-  const d = new Date(unixSec * 1000);
-  const today = new Date();
-  const yesterday = new Date(today);
-  yesterday.setDate(today.getDate() - 1);
-  if (d.toDateString() === today.toDateString()) return 'Today';
-  if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
-  return d.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+async function postJson(path, body) {
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  let data = {};
+  try { data = await res.json(); } catch { data = {}; }
+  return { ok: res.ok, status: res.status, data };
 }
 
-const ENDED_STATUSES = new Set(['declined', 'closed', 'expired']);
-
-function statusLabel(status) {
-  if (status === 'pending') return { text: 'Waiting for helper', cls: 'pc-badge-amber' };
-  if (status === 'active')  return { text: 'Active',             cls: 'pc-badge-green' };
-  return                          { text: 'Ended',               cls: 'pc-badge-grey'  };
+function formatTime(ts) {
+  if (!ts) return '';
+  return new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-// ─── Star rating widget ────────────────────────────────────────────────────────
-function StarPicker({ value, onChange }) {
-  const [hovered, setHovered] = useState(0);
+function statusPillStyle(status) {
+  const base = {
+    fontSize: '0.78rem', fontWeight: 700, padding: '0.25rem 0.7rem',
+    borderRadius: 9999, border: '1px solid',
+  };
+  if (status === 'active') {
+    return { ...base, color: '#10b981', borderColor: 'rgba(16,185,129,0.4)', background: 'rgba(16,185,129,0.1)' };
+  }
+  if (status === 'pending') {
+    return { ...base, color: '#d97706', borderColor: 'rgba(245,158,11,0.4)', background: 'rgba(245,158,11,0.1)' };
+  }
+  return { ...base, color: 'var(--text-muted)', borderColor: 'var(--border-subtle)', background: 'var(--bg-input)' };
+}
+
+const inputStyle = {
+  width: '100%',
+  background: 'var(--bg-input)',
+  border: '1px solid var(--border-subtle)',
+  borderRadius: 8,
+  padding: '0.7rem 0.8rem',
+  color: 'var(--text-primary)',
+  fontSize: '0.92rem',
+  outline: 'none',
+  lineHeight: 1.5,
+};
+
+const errorBoxStyle = {
+  display: 'flex', alignItems: 'flex-start', gap: '0.45rem',
+  background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.25)',
+  borderRadius: 8, padding: '0.65rem 0.8rem', color: '#f87171',
+  fontSize: '0.84rem', lineHeight: 1.45,
+};
+
+// ---------------------------------------------------------------------------
+// Enter a private code to open a conversation
+// ---------------------------------------------------------------------------
+function OpenByCode({ onOpened }) {
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const submit = async () => {
+    const typed = code.trim();
+    if (!typed || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const { ok, data } = await postJson('/api/conversations/open', { secret: typed });
+      if (!ok) {
+        setError(detailText(data.detail, 'Could not open the conversation. Please try again.'));
+        return;
+      }
+      onOpened(data.conversation_id, typed);
+    } catch {
+      setError('Could not reach the server. Check your connection and try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <div style={{ display: 'flex', gap: '0.25rem' }}>
-      {[1, 2, 3, 4, 5].map((n) => (
-        <button
-          key={n}
-          type="button"
-          onMouseEnter={() => setHovered(n)}
-          onMouseLeave={() => setHovered(0)}
-          onClick={() => onChange(n)}
-          style={{
-            background: 'none', border: 'none', cursor: 'pointer', padding: '0.1rem',
-            color: n <= (hovered || value) ? '#fbbf24' : 'var(--text-muted)',
-            fontSize: '1.5rem', lineHeight: 1, transition: 'color 0.12s',
-          }}
-          aria-label={`${n} star`}
-        >
-          ★
-        </button>
-      ))}
+    <div className="glass-card" style={{ padding: '1.75rem', maxWidth: 520, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+        <LockKeyhole size={22} color="var(--accent-primary)" />
+        <h2 style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+          Enter your private code
+        </h2>
+      </div>
+      <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+        Type the code you wrote down when you started your conversation. Nothing is remembered on this device, so you will need it each time.
+      </p>
+      <input
+        type="text"
+        value={code}
+        onChange={(e) => { setCode(e.target.value); setError(''); }}
+        onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
+        placeholder="XXXX-XXXX-XXXX-XXXX"
+        autoComplete="off"
+        spellCheck={false}
+        style={{ ...inputStyle, fontFamily: 'monospace', letterSpacing: '0.08em' }}
+      />
+      {error && (
+        <div style={errorBoxStyle}>
+          <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+          {error}
+        </div>
+      )}
+      <button
+        type="button"
+        onClick={submit}
+        disabled={!code.trim() || busy}
+        className="btn-primary"
+        style={{ padding: '0.65rem' }}
+      >
+        {busy ? (
+          <><Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} /> Opening...</>
+        ) : (
+          <><LockKeyhole size={16} /> Open conversation</>
+        )}
+      </button>
     </div>
   );
 }
 
-// ─── Modal wrapper ─────────────────────────────────────────────────────────────
-function Modal({ onClose, children }) {
-  useEffect(() => {
-    const h = (e) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', h);
-    return () => window.removeEventListener('keydown', h);
-  }, [onClose]);
-
+// ---------------------------------------------------------------------------
+// Small modal pieces
+// ---------------------------------------------------------------------------
+function ModalShell({ title, onClose, children }) {
   return (
     <div
       className="convo-modal-overlay"
@@ -73,704 +156,519 @@ function Modal({ onClose, children }) {
       role="dialog"
       aria-modal="true"
     >
-      <div className="convo-modal-card" style={{ maxWidth: 460 }}>
+      <div className="convo-modal-card">
+        <h3 style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '0.8rem' }}>
+          {title}
+        </h3>
         {children}
       </div>
     </div>
   );
 }
 
-// ─── Rate Modal ────────────────────────────────────────────────────────────────
-function RateModal({ conversationId, secret, onClose, onSuccess }) {
-  const [rating, setRating]   = useState(0);
+function RateModal({ conversationId, secret, onClose, onDone }) {
+  const [rating, setRating] = useState(0);
   const [comment, setComment] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [error, setError]     = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
 
-  const handleSubmit = async () => {
-    if (!rating) { setError('Please select a star rating.'); return; }
-    setLoading(true); setError('');
+  const submit = async () => {
+    if (rating < 1 || busy) return;
+    setBusy(true);
+    setError('');
     try {
-      const res  = await fetch(`/api/conversations/${conversationId}/rate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ secret, rating, comment: comment.trim() }),
+      const { ok, data } = await postJson(`/api/conversations/${conversationId}/rate`, {
+        secret, rating, comment: comment.trim(),
       });
-      const data = await res.json();
-      if (!res.ok) { setError(data?.detail || 'Could not submit rating.'); return; }
-      onSuccess();
+      if (!ok) {
+        setError(detailText(data.detail, 'Could not save your rating.'));
+        return;
+      }
+      onDone();
     } catch {
-      setError('Could not reach the server.');
+      setError('Could not reach the server. Please try again.');
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
   };
 
   return (
-    <Modal onClose={onClose}>
-      <h3 className="pc-modal-title"><Star size={18} /> Rate this helper</h3>
-      <p className="pc-modal-sub">Your feedback is anonymous and helps us maintain quality.</p>
-
-      <div style={{ marginBottom: '1rem' }}>
-        <StarPicker value={rating} onChange={setRating} />
+    <ModalShell title="Rate this helper" onClose={onClose}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+        <div style={{ display: 'flex', gap: '0.35rem' }}>
+          {[1, 2, 3, 4, 5].map((n) => (
+            <button
+              key={n}
+              type="button"
+              onClick={() => setRating(n)}
+              aria-label={`${n} star${n > 1 ? 's' : ''}`}
+              style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2 }}
+            >
+              <Star size={30} color="#fbbf24" fill={n <= rating ? '#fbbf24' : 'none'} />
+            </button>
+          ))}
+        </div>
+        <textarea
+          rows={3}
+          maxLength={500}
+          value={comment}
+          onChange={(e) => setComment(e.target.value)}
+          placeholder="Optional comment (only Sahara administrators can read it)"
+          style={{ ...inputStyle, resize: 'vertical' }}
+        />
+        {error && (
+          <div style={errorBoxStyle}>
+            <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+            {error}
+          </div>
+        )}
+        <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
+          <button type="button" onClick={onClose} className="btn-secondary" style={{ padding: '0.55rem 1.1rem' }}>
+            Cancel
+          </button>
+          <button type="button" onClick={submit} disabled={rating < 1 || busy} className="btn-primary" style={{ padding: '0.55rem 1.2rem' }}>
+            {busy ? 'Saving...' : 'Submit rating'}
+          </button>
+        </div>
       </div>
-
-      <label className="pc-label">Comment (optional, max 500 chars)</label>
-      <textarea
-        rows={3}
-        maxLength={500}
-        value={comment}
-        onChange={(e) => { setComment(e.target.value); setError(''); }}
-        placeholder="Share your experience…"
-        className="pc-textarea"
-      />
-      <div className="pc-char-counter">{comment.length} / 500</div>
-
-      {error && <div className="pc-error"><AlertTriangle size={14} />{error}</div>}
-
-      <div className="pc-modal-actions">
-        <button className="btn-secondary" onClick={onClose} style={{ flex: 1 }}>Cancel</button>
-        <button
-          className="btn-primary"
-          onClick={handleSubmit}
-          disabled={loading || !rating}
-          style={{ flex: 1 }}
-        >
-          {loading ? <><Loader2 size={15} className="pc-spin" /> Submitting…</> : <><Star size={15} /> Submit</>}
-        </button>
-      </div>
-    </Modal>
+    </ModalShell>
   );
 }
 
-// ─── Report Modal ──────────────────────────────────────────────────────────────
-function ReportModal({ conversationId, secret, onClose }) {
-  const [reason, setReason]   = useState('');
-  const [loading, setLoading] = useState(false);
-  const [error, setError]     = useState('');
-  const [done, setDone]       = useState(false);
+function ReportModal({ conversationId, secret, onClose, onDone }) {
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
 
-  const handleSubmit = async () => {
-    setLoading(true); setError('');
+  const submit = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
     try {
-      const res  = await fetch(`/api/conversations/${conversationId}/report`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ secret, reason: reason.trim() }),
+      const { ok, data } = await postJson(`/api/conversations/${conversationId}/report`, {
+        secret, reason: reason.trim(),
       });
-      const data = await res.json();
-      if (!res.ok) { setError(data?.detail || 'Could not send report.'); return; }
-      setDone(true);
+      if (!ok) {
+        setError(detailText(data.detail, 'Could not send the report.'));
+        return;
+      }
+      onDone();
     } catch {
-      setError('Could not reach the server.');
+      setError('Could not reach the server. Please try again.');
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
   };
 
-  if (done) return (
-    <Modal onClose={onClose}>
-      <div style={{ textAlign: 'center', padding: '0.5rem 0' }}>
-        <CheckCircle2 size={40} color="var(--accent-success)" style={{ marginBottom: '0.75rem' }} />
-        <h3 className="pc-modal-title">Report sent</h3>
-        <p className="pc-modal-sub" style={{ marginBottom: '1.25rem' }}>
-          Thank you. Sahara administrators will review the conversation.
+  return (
+    <ModalShell title="Report this helper" onClose={onClose}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+        <p style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+          The last few messages will be shared with Sahara administrators for review.
         </p>
-        <button className="btn-primary" onClick={onClose} style={{ width: '100%' }}>Close</button>
+        <textarea
+          rows={3}
+          maxLength={300}
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          placeholder="Optional: tell us what happened"
+          style={{ ...inputStyle, resize: 'vertical' }}
+        />
+        {error && (
+          <div style={errorBoxStyle}>
+            <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+            {error}
+          </div>
+        )}
+        <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
+          <button type="button" onClick={onClose} className="btn-secondary" style={{ padding: '0.55rem 1.1rem' }}>
+            Cancel
+          </button>
+          <button type="button" onClick={submit} disabled={busy} className="btn-primary" style={{ padding: '0.55rem 1.2rem' }}>
+            {busy ? 'Sending...' : 'Send report'}
+          </button>
+        </div>
       </div>
-    </Modal>
-  );
-
-  return (
-    <Modal onClose={onClose}>
-      <h3 className="pc-modal-title"><Flag size={18} /> Report this helper</h3>
-      <div className="pc-info-box" style={{ marginBottom: '1rem' }}>
-        <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
-        <span>The last few messages will be shared with Sahara administrators for review.</span>
-      </div>
-
-      <label className="pc-label">Reason (optional, max 300 chars)</label>
-      <textarea
-        rows={3}
-        maxLength={300}
-        value={reason}
-        onChange={(e) => { setReason(e.target.value); setError(''); }}
-        placeholder="Describe what happened…"
-        className="pc-textarea"
-      />
-      <div className="pc-char-counter">{reason.length} / 300</div>
-
-      {error && <div className="pc-error"><AlertTriangle size={14} />{error}</div>}
-
-      <div className="pc-modal-actions">
-        <button className="btn-secondary" onClick={onClose} style={{ flex: 1 }}>Cancel</button>
-        <button
-          className="btn-primary pc-btn-danger"
-          onClick={handleSubmit}
-          disabled={loading}
-          style={{ flex: 1 }}
-        >
-          {loading ? <><Loader2 size={15} className="pc-spin" /> Sending…</> : <><Flag size={15} /> Send report</>}
-        </button>
-      </div>
-    </Modal>
+    </ModalShell>
   );
 }
 
-// ─── Delete Modal ──────────────────────────────────────────────────────────────
 function DeleteModal({ conversationId, secret, onClose, onDeleted }) {
-  const [loading, setLoading] = useState(false);
-  const [error, setError]     = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
 
-  const handleDelete = async () => {
-    setLoading(true); setError('');
+  const confirmDelete = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
     try {
-      const res  = await fetch(`/api/conversations/${conversationId}/delete`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ secret }),
-      });
-      const data = await res.json();
-      if (!res.ok) { setError(data?.detail || 'Could not delete conversation.'); return; }
+      const { ok, data } = await postJson(`/api/conversations/${conversationId}/delete`, { secret });
+      if (!ok) {
+        setError(detailText(data.detail, 'Could not delete the conversation.'));
+        return;
+      }
       onDeleted();
     } catch {
-      setError('Could not reach the server.');
+      setError('Could not reach the server. Please try again.');
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
   };
 
   return (
-    <Modal onClose={onClose}>
-      <h3 className="pc-modal-title"><Trash2 size={18} /> Delete conversation?</h3>
-      <div className="pc-info-box pc-info-box-danger" style={{ marginBottom: '1rem' }}>
-        <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
-        <span>
-          This permanently deletes the conversation from our servers. A copy of any flagged or
-          reported messages may be kept for review.
-        </span>
+    <ModalShell title="Delete this conversation?" onClose={onClose}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+        <p style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+          This permanently deletes the conversation from our servers. A copy of any flagged or reported messages may be kept for review.
+        </p>
+        {error && (
+          <div style={errorBoxStyle}>
+            <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+            {error}
+          </div>
+        )}
+        <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
+          <button type="button" onClick={onClose} className="btn-secondary" style={{ padding: '0.55rem 1.1rem' }}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={confirmDelete}
+            disabled={busy}
+            className="btn-primary"
+            style={{ padding: '0.55rem 1.2rem', background: '#dc2626' }}
+          >
+            {busy ? 'Deleting...' : 'Delete permanently'}
+          </button>
+        </div>
       </div>
-      {error && <div className="pc-error"><AlertTriangle size={14} />{error}</div>}
-
-      <div className="pc-modal-actions">
-        <button className="btn-secondary" onClick={onClose} style={{ flex: 1 }}>Cancel</button>
-        <button
-          className="btn-primary pc-btn-danger"
-          onClick={handleDelete}
-          disabled={loading}
-          style={{ flex: 1 }}
-        >
-          {loading ? <><Loader2 size={15} className="pc-spin" /> Deleting…</> : <><Trash2 size={15} /> Delete permanently</>}
-        </button>
-      </div>
-    </Modal>
+    </ModalShell>
   );
 }
 
-// ─── Chat view (conversation open) ────────────────────────────────────────────
-function ChatView({ conversationId, secret }) {
-  const navigate = useNavigate();
-  const { setConversation } = useContext(ConversationContext);
+// ---------------------------------------------------------------------------
+// The chat itself
+// ---------------------------------------------------------------------------
+function ChatView({ conversationId, secret, onLeave }) {
+  const [messages, setMessages] = useState([]);
+  const [status, setStatus] = useState('pending');
+  const [canRate, setCanRate] = useState(false);
+  const [helper, setHelper] = useState(null);
+  const [loaded, setLoaded] = useState(false);
+  const [fatal, setFatal] = useState('');
+  const [banner, setBanner] = useState('');
+  const [input, setInput] = useState('');
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState('');
+  const [modal, setModal] = useState(null); // 'rate' | 'report' | 'delete' | null
+  const [notice, setNotice] = useState('');
 
-  // ── State ──────────────────────────────────────────────────────────────────
-  const [messages,        setMessages]        = useState([]);
-  const [lastId,          setLastId]          = useState(0);
-  const [status,          setStatus]          = useState('pending');
-  const [canRate,         setCanRate]         = useState(false);
-  const [helper,          setHelper]          = useState(null);
-  const [loadError,       setLoadError]       = useState('');
+  const lastIdRef = useRef(0);
+  const inFlightRef = useRef(false);
+  const endedRef = useRef(false);
+  const bottomRef = useRef(null);
 
-  const [draft,           setDraft]           = useState('');
-  const [sending,         setSending]         = useState(false);
-  const [sendError,       setSendError]       = useState('');
+  const ended = ENDED.includes(status);
+  useEffect(() => { endedRef.current = ended; }, [ended]);
 
-  const [emergencyBanner, setEmergencyBanner] = useState('');
-
-  // Modals
-  const [showRate,        setShowRate]        = useState(false);
-  const [rateDone,        setRateDone]        = useState(false);
-  const [showReport,      setShowReport]      = useState(false);
-  const [showDelete,      setShowDelete]      = useState(false);
-
-  const bottomRef   = useRef(null);
-  const textareaRef = useRef(null);
-  const pollRef     = useRef(null);
-
-  // ── Fetch messages ─────────────────────────────────────────────────────────
-  const fetchMessages = useCallback(async (afterId) => {
+  const fetchMessages = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     try {
-      const res  = await fetch(`/api/conversations/${conversationId}/messages`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ secret, after_id: afterId }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        if (afterId === 0) setLoadError(data?.detail || 'Could not load messages.');
+      const { ok, status: code, data } = await postJson(
+        `/api/conversations/${conversationId}/messages`,
+        { secret, after_id: lastIdRef.current }
+      );
+      if (!ok) {
+        if (code === 404) {
+          setFatal(detailText(data.detail, 'This conversation could not be found.'));
+        }
         return;
       }
       setStatus(data.status);
-      setCanRate(!!data.can_rate);
-      if (data.helper) setHelper(data.helper);
-
-      if (data.messages && data.messages.length > 0) {
+      setCanRate(Boolean(data.can_rate));
+      setHelper(data.helper || null);
+      const incoming = data.messages || [];
+      if (incoming.length > 0) {
+        lastIdRef.current = incoming[incoming.length - 1].id;
         setMessages((prev) => {
-          // De-duplicate by id
-          const existing = new Set(prev.map((m) => m.id));
-          const fresh    = data.messages.filter((m) => !existing.has(m.id));
-          return [...prev, ...fresh];
+          const known = new Set(prev.map((m) => m.id));
+          return [...prev, ...incoming.filter((m) => !known.has(m.id))];
         });
-        const maxId = Math.max(...data.messages.map((m) => m.id));
-        setLastId((prev) => Math.max(prev, maxId));
       }
     } catch {
-      if (afterId === 0) setLoadError('Could not reach the server. Check your connection.');
+      // network hiccup: the next poll will try again
+    } finally {
+      inFlightRef.current = false;
     }
   }, [conversationId, secret]);
 
-  // ── Initial load ───────────────────────────────────────────────────────────
+  // First load, then poll every 5 seconds while the tab is visible
   useEffect(() => {
-    fetchMessages(0);
+    let cancelled = false;
+    lastIdRef.current = 0;
+    setMessages([]);
+    (async () => {
+      await fetchMessages();
+      if (!cancelled) setLoaded(true);
+    })();
+    const timer = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (endedRef.current) return;
+      fetchMessages();
+    }, 5000);
+    return () => { cancelled = true; clearInterval(timer); };
   }, [fetchMessages]);
 
-  // ── Polling ────────────────────────────────────────────────────────────────
-  useEffect(() => {
-    if (ENDED_STATUSES.has(status)) {
-      clearInterval(pollRef.current);
-      return;
-    }
-
-    const tick = () => {
-      if (document.visibilityState === 'visible') {
-        fetchMessages(lastId);
-      }
-    };
-
-    clearInterval(pollRef.current);
-    pollRef.current = setInterval(tick, 5000);
-    return () => clearInterval(pollRef.current);
-  }, [status, lastId, fetchMessages]);
-
-  // ── Auto-scroll on new messages ────────────────────────────────────────────
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  // ── Send message ───────────────────────────────────────────────────────────
-  const handleSend = async () => {
-    const text = draft.trim();
-    if (!text || sending) return;
+  const send = async () => {
+    const text = input.trim();
+    if (!text || sending || ended) return;
     setSending(true);
     setSendError('');
     try {
-      const res  = await fetch(`/api/conversations/${conversationId}/send`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ secret, message: text }),
+      const { ok, data } = await postJson(`/api/conversations/${conversationId}/send`, {
+        secret, message: text,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        if (res.status === 409 || res.status === 429) {
-          setSendError(data?.detail || 'Could not send message.');
-        } else {
-          setSendError(data?.detail || 'Something went wrong.');
-        }
+      if (!ok) {
+        setSendError(detailText(data.detail, 'Could not send your message. Please try again.'));
         return;
       }
-      // Optimistically add victim message
-      const optimistic = {
-        id: Date.now(), // temporary; real id comes from poll
-        sender: 'victim',
-        text,
-        caution: '',
-        created_at: Math.floor(Date.now() / 1000),
-        _optimistic: true,
-      };
-      setMessages((prev) => [...prev, optimistic]);
-      setDraft('');
-      if (data?.urgent && data?.emergency_banner) {
-        setEmergencyBanner(data.emergency_banner);
-      }
+      if (data.urgent && data.emergency_banner) setBanner(data.emergency_banner);
+      setInput('');
+      await fetchMessages();
     } catch {
-      setSendError('Could not reach the server.');
+      setSendError('Could not reach the server. Check your connection and try again.');
     } finally {
       setSending(false);
     }
   };
 
-  const handleKeyDown = (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      if (draft.trim().length > 0 && draft.length <= 1000) handleSend();
-    }
-  };
-
-  // ── Leave (clear memory, go to /helpers) ──────────────────────────────────
-  const handleLeave = () => {
-    setConversation({ conversationId: null, secret: null });
-    navigate('/helpers');
-  };
-
-  // ── After delete ──────────────────────────────────────────────────────────
-  const handleDeleted = () => {
-    setConversation({ conversationId: null, secret: null });
-    navigate('/helpers');
-  };
-
-  // ── Group messages by date ────────────────────────────────────────────────
-  const grouped = [];
-  let lastDate  = '';
-  messages.forEach((m) => {
-    const d = fmtDate(m.created_at);
-    if (d !== lastDate) { grouped.push({ type: 'date', label: d }); lastDate = d; }
-    grouped.push({ type: 'msg', msg: m });
-  });
-
-  const isEnded    = ENDED_STATUSES.has(status);
-  const isPending  = status === 'pending';
-  const draftLen   = draft.length;
-  const canSend    = draftLen > 0 && draftLen <= 1000 && !isEnded;
-  const { text: sText, cls: sCls } = statusLabel(status);
-
-  // ── Render ─────────────────────────────────────────────────────────────────
   return (
-    <div className="pc-shell">
-
-      {/* ── Emergency banner (urgent flag from send response) ── */}
-      {emergencyBanner && (
-        <div className="emergency-inline-banner pc-emergency-top">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+      {banner && (
+        <div className="emergency-inline-banner">
           <ShieldAlert size={18} style={{ flexShrink: 0, marginTop: 1 }} />
-          <span>{emergencyBanner}</span>
-          <button
-            type="button"
-            onClick={() => setEmergencyBanner('')}
-            style={{ marginLeft: 'auto', background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', fontSize: '1rem', lineHeight: 1 }}
-            aria-label="Dismiss"
-          >
-            ×
-          </button>
+          <span>{banner}</span>
         </div>
       )}
 
-      {/* ── Chat container ── */}
-      <div className="pc-container">
-
-        {/* ── Header ── */}
-        <div className="pc-header">
-          <div className="pc-header-left">
-            <LockKeyhole size={18} color="var(--accent-primary)" />
-            <div>
-              {helper ? (
-                <>
-                  <div className="pc-header-specialty">{helper.specialty}</div>
-                  <div className="pc-header-lang">💬 {helper.languages}</div>
-                </>
-              ) : (
-                <div className="pc-header-specialty">Private Conversation</div>
-              )}
-            </div>
+      {/* Header */}
+      <div
+        className="glass-card"
+        style={{
+          padding: '1rem 1.25rem', display: 'flex', alignItems: 'center',
+          justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap',
+        }}
+      >
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <LockKeyhole size={20} color="var(--accent-primary)" />
+            <strong style={{ color: 'var(--text-primary)', fontSize: '1.05rem' }}>
+              {helper ? helper.specialty : 'Private conversation'}
+            </strong>
           </div>
-          <div className="pc-header-right">
-            <span className={`pc-status-badge ${sCls}`}>{sText}</span>
-            <div className="pc-header-actions">
-              {canRate && !rateDone && (
-                <button
-                  id="rate-helper-btn"
-                  className="pc-action-btn pc-action-star"
-                  onClick={() => setShowRate(true)}
-                  title="Rate this helper"
-                >
-                  <Star size={15} /> Rate
-                </button>
-              )}
-              {rateDone && (
-                <span className="pc-rated-note"><CheckCircle2 size={13} /> Thank you!</span>
-              )}
-              <button
-                id="report-helper-btn"
-                className="pc-action-btn"
-                onClick={() => setShowReport(true)}
-                title="Report this helper"
-              >
-                <Flag size={15} /> Report
-              </button>
-              <button
-                id="delete-conversation-btn"
-                className="pc-action-btn pc-action-danger"
-                onClick={() => setShowDelete(true)}
-                title="Delete conversation"
-              >
-                <Trash2 size={15} /> Delete
-              </button>
-              <button
-                id="leave-conversation-btn"
-                className="pc-action-btn"
-                onClick={handleLeave}
-                title="Leave (keeps code valid)"
-              >
-                <LogOut size={15} /> Leave
-              </button>
+          {helper && (
+            <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
+              Languages: {helper.languages}
             </div>
-          </div>
+          )}
         </div>
-
-        {/* ── Messages ── */}
-        <div className="pc-messages" id="pc-messages-area">
-          {loadError && (
-            <div className="pc-load-error">
-              <AlertTriangle size={16} />
-              {loadError}
-            </div>
-          )}
-
-          {!loadError && messages.length === 0 && (
-            <div className="pc-empty-state">
-              <LockKeyhole size={32} color="var(--text-muted)" />
-              <p>No messages yet.</p>
-            </div>
-          )}
-
-          {grouped.map((item, i) => {
-            if (item.type === 'date') return (
-              <div key={`date-${i}`} className="pc-date-divider">
-                <span>{item.label}</span>
-              </div>
-            );
-            const m        = item.msg;
-            const isVictim = m.sender === 'victim';
-            return (
-              <div key={m.id} className={`pc-msg-row ${isVictim ? 'pc-msg-row-right' : 'pc-msg-row-left'}`}>
-                <div className={`pc-bubble ${isVictim ? 'pc-bubble-victim' : 'pc-bubble-helper'}`}>
-                  <div className="pc-bubble-text">{m.text}</div>
-                  <div className="pc-bubble-time">{fmtTime(m.created_at)}</div>
-                </div>
-                {!isVictim && m.caution && (
-                  <div className="pc-caution-note">
-                    <TriangleAlert size={12} style={{ flexShrink: 0, marginTop: 1 }} />
-                    <span>{m.caution}</span>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-
-          {/* Pending notice */}
-          {isPending && (
-            <div className="pc-pending-notice">
-              <Clock size={15} style={{ flexShrink: 0, marginTop: 1 }} />
-              <span>
-                Waiting for the helper to reply. Requests that get no reply expire after 48 hours.{' '}
-                <strong>If it is urgent, call 112 or 181.</strong>
-              </span>
-            </div>
-          )}
-
-          <div ref={bottomRef} />
-        </div>
-
-        {/* ── Ended notice ── */}
-        {isEnded && (
-          <div className="pc-ended-bar">
-            <span>This conversation has ended. You can start a new one with another helper, or call 181.</span>
-            <Link to="/helpers" className="btn-secondary pc-ended-btn">
-              <Users size={14} /> Find a helper
-            </Link>
-          </div>
-        )}
-
-        {/* ── Composer ── */}
-        {!isEnded && (
-          <div className="pc-composer">
-            {sendError && (
-              <div className="pc-send-error">
-                <AlertTriangle size={13} style={{ flexShrink: 0 }} />
-                {sendError}
-                <button
-                  type="button"
-                  onClick={() => setSendError('')}
-                  style={{ marginLeft: 'auto', background: 'none', border: 'none', color: 'inherit', cursor: 'pointer' }}
-                  aria-label="Dismiss"
-                >×</button>
-              </div>
-            )}
-            <div className="pc-composer-row">
-              <textarea
-                ref={textareaRef}
-                id="chat-message-input"
-                rows={1}
-                value={draft}
-                onChange={(e) => { setDraft(e.target.value); setSendError(''); }}
-                onKeyDown={handleKeyDown}
-                placeholder="Type a message… (Enter to send, Shift+Enter for new line)"
-                maxLength={1001}
-                disabled={sending}
-                className="pc-composer-input"
-              />
-              <button
-                id="send-message-btn"
-                type="button"
-                onClick={handleSend}
-                disabled={!canSend || sending}
-                className="btn-primary pc-send-btn"
-                aria-label="Send"
-              >
-                {sending
-                  ? <Loader2 size={18} className="pc-spin" />
-                  : <Send size={18} />
-                }
-              </button>
-            </div>
-            <div className={`pc-composer-footer ${draftLen > 1000 ? 'pc-counter-over' : ''}`}>
-              <span className="pc-composer-hint">Shift+Enter for new line</span>
-              <span className="pc-char-counter-inline">{draftLen} / 1000</span>
-            </div>
-          </div>
-        )}
+        <span style={statusPillStyle(status)}>{STATUS_LABEL[status] || status}</span>
       </div>
 
-      {/* ── Modals ── */}
-      {showRate && !rateDone && (
+      {/* Messages */}
+      <div
+        className="glass-card"
+        style={{
+          padding: '1rem', height: '52vh', minHeight: 300, overflowY: 'auto',
+          display: 'flex', flexDirection: 'column', gap: '0.75rem',
+        }}
+      >
+        {!loaded && !fatal && (
+          <div style={{ textAlign: 'center', color: 'var(--text-secondary)', padding: '2rem' }}>
+            <Loader2 size={26} style={{ animation: 'spin 1s linear infinite' }} />
+          </div>
+        )}
+        {fatal && (
+          <div style={{ ...errorBoxStyle, flexDirection: 'column', gap: '0.6rem' }}>
+            <span>{fatal}</span>
+            <button type="button" onClick={onLeave} className="btn-secondary" style={{ alignSelf: 'flex-start', padding: '0.4rem 0.9rem' }}>
+              Back to helpers
+            </button>
+          </div>
+        )}
+        {messages.map((m) => {
+          const mine = m.sender === 'victim';
+          return (
+            <div
+              key={m.id}
+              style={{ display: 'flex', flexDirection: 'column', alignItems: mine ? 'flex-end' : 'flex-start' }}
+            >
+              <div
+                style={{
+                  maxWidth: '82%', padding: '0.7rem 0.95rem',
+                  borderRadius: mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px',
+                  background: mine ? 'var(--accent-primary)' : 'var(--bg-input)',
+                  color: mine ? '#ffffff' : 'var(--text-primary)',
+                  border: mine ? 'none' : '1px solid var(--border-subtle)',
+                  whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+                  fontSize: '0.93rem', lineHeight: 1.5,
+                }}
+              >
+                {m.text}
+              </div>
+              <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: 2 }}>
+                {formatTime(m.created_at)}
+              </span>
+              {m.caution && (
+                <div
+                  style={{
+                    display: 'flex', alignItems: 'flex-start', gap: '0.4rem', maxWidth: '82%',
+                    marginTop: 4, padding: '0.5rem 0.7rem', borderRadius: 8,
+                    background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.35)',
+                    color: 'var(--text-secondary)', fontSize: '0.8rem', lineHeight: 1.45,
+                  }}
+                >
+                  <AlertTriangle size={14} color="#d97706" style={{ flexShrink: 0, marginTop: 2 }} />
+                  <span>{m.caution}</span>
+                </div>
+              )}
+            </div>
+          );
+        })}
+        <div ref={bottomRef} />
+      </div>
+
+      {/* Pending notice */}
+      {status === 'pending' && loaded && (
+        <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.5, padding: '0 0.25rem' }}>
+          Waiting for the helper to reply. Requests that get no reply expire after 48 hours. If it is urgent, call 112 or 181.
+        </div>
+      )}
+
+      {/* Composer, or the "ended" panel */}
+      {ended ? (
+        <div className="glass-card" style={{ padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+          <span style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+            This conversation has ended. You can start a new one with another helper, or call 181.
+          </span>
+          <button type="button" onClick={onLeave} className="btn-primary" style={{ alignSelf: 'flex-start', padding: '0.55rem 1.1rem' }}>
+            Find another helper
+          </button>
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+          {sendError && (
+            <div style={errorBoxStyle}>
+              <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+              {sendError}
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'flex-end' }}>
+            <textarea
+              rows={2}
+              maxLength={MAX_CHARS}
+              value={input}
+              onChange={(e) => { setInput(e.target.value); setSendError(''); }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+              }}
+              placeholder="Type a message. Enter sends, Shift+Enter adds a new line."
+              style={{ ...inputStyle, resize: 'none', flex: 1 }}
+            />
+            <button
+              type="button"
+              onClick={send}
+              disabled={!input.trim() || sending}
+              className="btn-primary"
+              style={{ padding: '0.7rem 1rem' }}
+              aria-label="Send message"
+            >
+              {sending ? <Loader2 size={18} style={{ animation: 'spin 1s linear infinite' }} /> : <Send size={18} />}
+            </button>
+          </div>
+          <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', textAlign: 'right' }}>
+            {input.length} / {MAX_CHARS}
+          </div>
+        </div>
+      )}
+
+      {notice && (
+        <div style={{ fontSize: '0.86rem', color: '#10b981', fontWeight: 600, padding: '0 0.25rem' }}>{notice}</div>
+      )}
+
+      {/* Actions */}
+      <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+        {canRate && (
+          <button type="button" onClick={() => setModal('rate')} className="btn-secondary" style={{ padding: '0.5rem 0.95rem', fontSize: '0.84rem' }}>
+            <Star size={15} /> Rate this helper
+          </button>
+        )}
+        <button type="button" onClick={() => setModal('report')} className="btn-secondary" style={{ padding: '0.5rem 0.95rem', fontSize: '0.84rem' }}>
+          <Flag size={15} /> Report this helper
+        </button>
+        <button type="button" onClick={() => setModal('delete')} className="btn-secondary" style={{ padding: '0.5rem 0.95rem', fontSize: '0.84rem' }}>
+          <Trash2 size={15} /> Delete this conversation
+        </button>
+        <button type="button" onClick={onLeave} className="btn-secondary" style={{ padding: '0.5rem 0.95rem', fontSize: '0.84rem' }}>
+          <LogOut size={15} /> Leave
+        </button>
+      </div>
+      <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', lineHeight: 1.5, padding: '0 0.25rem' }}>
+        Leaving clears this conversation from your screen. Your private code stays valid, so you can come back with it.
+      </p>
+
+      {modal === 'rate' && (
         <RateModal
           conversationId={conversationId}
           secret={secret}
-          onClose={() => setShowRate(false)}
-          onSuccess={() => { setShowRate(false); setRateDone(true); setCanRate(false); }}
+          onClose={() => setModal(null)}
+          onDone={() => { setModal(null); setCanRate(false); setNotice('Thank you for your rating.'); }}
         />
       )}
-      {showReport && (
+      {modal === 'report' && (
         <ReportModal
           conversationId={conversationId}
           secret={secret}
-          onClose={() => setShowReport(false)}
+          onClose={() => setModal(null)}
+          onDone={() => { setModal(null); setNotice('Report sent. Thank you.'); }}
         />
       )}
-      {showDelete && (
+      {modal === 'delete' && (
         <DeleteModal
           conversationId={conversationId}
           secret={secret}
-          onClose={() => setShowDelete(false)}
-          onDeleted={handleDeleted}
+          onClose={() => setModal(null)}
+          onDeleted={onLeave}
         />
       )}
     </div>
   );
 }
 
-// ─── Enter-code view (no conversation in memory) ──────────────────────────────
-function EnterCodeView() {
+// ---------------------------------------------------------------------------
+// Page
+// ---------------------------------------------------------------------------
+export default function PrivateChatScreen() {
   const navigate = useNavigate();
-  const { setConversation } = useContext(ConversationContext);
+  const { conversationId, secret, setConversation } = useContext(ConversationContext);
 
-  const [codeInput, setCodeInput] = useState('');
-  const [opening,   setOpening]   = useState(false);
-  const [openError, setOpenError] = useState('');
-
-  const handleOpen = async () => {
-    const trimmed = codeInput.trim();
-    if (!trimmed) return;
-    setOpening(true);
-    setOpenError('');
-    try {
-      const res  = await fetch('/api/conversations/open', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ secret: trimmed }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setOpenError(data?.detail || 'Something went wrong. Please try again.');
-        return;
-      }
-      setConversation({ conversationId: data.conversation_id, secret: trimmed });
-    } catch {
-      setOpenError('Could not reach the server. Check your connection and try again.');
-    } finally {
-      setOpening(false);
-    }
+  const leave = () => {
+    setConversation({ conversationId: null, secret: null });
+    navigate('/helpers');
   };
 
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', maxWidth: 560, margin: '0 auto' }}>
-      <div className="glass-card" style={{ padding: '2rem' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', marginBottom: '0.5rem' }}>
-          <LockKeyhole size={24} color="var(--accent-primary)" />
-          <h2 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-            Enter your private code
-          </h2>
-        </div>
-        <p style={{ color: 'var(--text-secondary)', fontSize: '0.88rem', marginBottom: '1.75rem', lineHeight: 1.55 }}>
-          Paste or type the 16-character code you received when you started your conversation.
-          Nothing is stored on this device — your code is the only key.
-        </p>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
-          <div style={{ position: 'relative' }}>
-            <Lock
-              size={16}
-              color="var(--text-muted)"
-              style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
-            />
-            <input
-              id="private-code-input"
-              type="text"
-              value={codeInput}
-              onChange={(e) => { setCodeInput(e.target.value); setOpenError(''); }}
-              onKeyDown={(e) => { if (e.key === 'Enter') handleOpen(); }}
-              placeholder="XXXX-XXXX-XXXX-XXXX"
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="characters"
-              spellCheck={false}
-              style={{
-                width: '100%',
-                background: 'var(--bg-input)',
-                border: openError ? '1px solid #f87171' : '1px solid var(--border-subtle)',
-                borderRadius: 8,
-                padding: '0.75rem 0.75rem 0.75rem 2.5rem',
-                color: 'var(--text-primary)',
-                fontSize: '1rem',
-                fontFamily: 'monospace',
-                letterSpacing: '0.06em',
-                outline: 'none',
-                transition: 'border-color 0.2s',
-              }}
-            />
-          </div>
-
-          {openError && (
-            <div className="pc-error"><AlertTriangle size={14} />{openError}</div>
-          )}
-
-          <button
-            id="open-conversation-btn"
-            onClick={handleOpen}
-            disabled={opening || !codeInput.trim()}
-            className="btn-primary"
-            style={{ width: '100%', padding: '0.75rem', marginTop: '0.25rem' }}
-          >
-            {opening ? (
-              <><Loader2 size={17} className="pc-spin" /> Opening…</>
-            ) : (
-              <><KeyRound size={17} /> Open conversation</>
-            )}
-          </button>
-        </div>
-
-        <p style={{ color: 'var(--text-muted)', fontSize: '0.76rem', marginTop: '1.25rem', lineHeight: 1.5 }}>
-          Your code is processed over an encrypted connection and is never logged by this device.
-          A page refresh will clear everything from memory.
-        </p>
-      </div>
-    </div>
-  );
-}
-
-// ─── Root export ──────────────────────────────────────────────────────────────
-export default function PrivateChatScreen() {
-  const { conversationId, secret } = useContext(ConversationContext);
-
-  if (conversationId && secret) {
-    return <ChatView conversationId={conversationId} secret={secret} />;
+  if (!conversationId || !secret) {
+    return (
+      <OpenByCode
+        onOpened={(id, code) => setConversation({ conversationId: id, secret: code })}
+      />
+    );
   }
-  return <EnterCodeView />;
+
+  return <ChatView conversationId={conversationId} secret={secret} onLeave={leave} />;
 }
