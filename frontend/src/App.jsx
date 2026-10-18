@@ -1,19 +1,40 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, createContext } from 'react';
 import { Routes, Route, useNavigate, useLocation, Link } from 'react-router-dom';
-import { PhoneCall, ExternalLink, MessageSquareText, FileText, Users, AlertCircle, EyeOff } from 'lucide-react';
+import { PhoneCall, ExternalLink, MessageSquareText, FileText, Users, AlertCircle, EyeOff, LockKeyhole } from 'lucide-react';
 import EntryScreen from './components/EntryScreen';
 import ChatScreen from './components/ChatScreen';
 import DraftGeneratorScreen from './components/DraftGeneratorScreen';
 import HelperDirectoryScreen from './components/HelperDirectoryScreen';
 import HelperApplicationScreen from './components/HelperApplicationScreen';
 import AdminDashboard from './components/AdminDashboard';
+import PrivateChatScreen from './components/PrivateChatScreen';
 import { EmergencyModalProvider, useEmergencyModal, isMobileDevice } from './components/EmergencyModal';
 
+// ── Conversation context ───────────────────────────────────────────────────────
+// Holds { conversationId, secret } in plain React state ONLY.
+// NEVER written to localStorage / sessionStorage / cookies / URL.
+// A page refresh clears it automatically.
+export const ConversationContext = createContext({
+  conversationId: null,
+  secret: null,
+  setConversation: () => {},
+});
+
 export default function App() {
+  const [conversation, setConversation] = useState({ conversationId: null, secret: null });
+
+  const ctxValue = {
+    conversationId: conversation.conversationId,
+    secret:         conversation.secret,
+    setConversation: ({ conversationId, secret }) => setConversation({ conversationId, secret }),
+  };
+
   return (
-    <EmergencyModalProvider>
-      <AppShell />
-    </EmergencyModalProvider>
+    <ConversationContext.Provider value={ctxValue}>
+      <EmergencyModalProvider>
+        <AppShell />
+      </EmergencyModalProvider>
+    </ConversationContext.Provider>
   );
 }
 
@@ -238,6 +259,13 @@ function AppShell() {
             >
               <Users size={18} /> Helper Directory
             </button>
+
+            <button
+              onClick={() => navigate('/private-chat')}
+              className={`nav-tab ${path === '/private-chat' ? 'active' : ''}`}
+            >
+              <LockKeyhole size={18} /> Private Chat
+            </button>
           </div>
 
           <button
@@ -260,6 +288,7 @@ function AppShell() {
           <Route path="/helpers" element={<HelperDirectoryScreen sessionId={sessionId} />} />
           <Route path="/directory" element={<HelperDirectoryScreen sessionId={sessionId} />} />
           <Route path="/become-helper" element={<HelperApplicationScreen />} />
+          <Route path="/private-chat" element={<PrivateChatScreen />} />
         </Routes>
         {/* /admin is handled above, outside this shell */}
       </main>

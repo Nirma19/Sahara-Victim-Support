@@ -633,6 +633,20 @@ def start_conversation(request: StartConversationRequest, http_request: Request)
         result["emergency_banner"] = build_banner(text)
     return result
 
+@app.post("/api/conversations/open")
+def open_conversation(request: VictimSecretRequest, http_request: Request):
+    ip_key = "open:" + (http_request.client.host if http_request.client else "unknown")
+    if rate_limited(ip_key, 30, 3600, record=False):
+        raise HTTPException(status_code=429, detail="Too many attempts. Please try again later.")
+    with get_session() as session:
+        convo = session.exec(select(Conversation).where(
+            Conversation.secret_hash == code_hash(request.secret))).first()
+        if not convo:
+            rate_limited(ip_key, 30, 3600)
+            raise HTTPException(status_code=404, detail="No conversation found for that code. Check it and try again.")
+        expire_if_stale(convo, session)
+        return {"conversation_id": convo.conversation_id}
+
 @app.post("/api/conversations/{conversation_id}/messages")
 def victim_get_messages(conversation_id: str, request: VictimFetchRequest):
     with get_session() as session:
@@ -926,7 +940,7 @@ def mark_reviewed(flagged_id: int, admin: bool = Depends(require_admin)):
         return {"id": flagged_id, "reviewed": True}
 
 @app.post("/api/helper-feedback")
-def submit_feedback(request: FeedbackRequest):
+def submit_feedback(request: FeedbackRequest, admin: bool = Depends(require_admin)):
     if not (1 <= request.rating <= 5):
         raise HTTPException(status_code=400, detail="Rating must be between 1 and 5")
     with get_session() as session:
