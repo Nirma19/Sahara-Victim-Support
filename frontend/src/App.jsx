@@ -7,6 +7,7 @@ import DraftGeneratorScreen from './components/DraftGeneratorScreen';
 import HelperDirectoryScreen from './components/HelperDirectoryScreen';
 import HelperApplicationScreen from './components/HelperApplicationScreen';
 import AdminDashboard from './components/AdminDashboard';
+import HelperPortal from './components/HelperPortal';
 import PrivateChatScreen from './components/PrivateChatScreen';
 import { EmergencyModalProvider, useEmergencyModal, isMobileDevice } from './components/EmergencyModal';
 
@@ -106,6 +107,15 @@ function AppShell() {
     return (
       <Routes>
         <Route path="/admin" element={<AdminDashboard />} />
+      </Routes>
+    );
+  }
+
+  // Helper portal - also rendered outside the victim-facing shell
+  if (path === '/helper') {
+    return (
+      <Routes>
+        <Route path="/helper" element={<HelperPortal />} />
       </Routes>
     );
   }
@@ -324,6 +334,13 @@ function AppShell() {
             className="footer-helper-link"
           >
             Become a helper
+          </Link>
+          <span style={{ margin: '0 0.5rem', color: 'var(--text-muted)' }}>|</span>
+          <Link
+            to="/helper"
+            style={{ color: 'var(--text-muted)', fontSize: '0.78rem', textDecoration: 'none' }}
+          >
+            Helper login
           </Link>
         </div>
       </footer>
