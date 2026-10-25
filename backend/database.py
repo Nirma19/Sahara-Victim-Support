@@ -67,6 +67,33 @@ class Message(SQLModel, table=True):
     caution: str = ""
     created_at: float = 0.0
 
+class Officer(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    officer_id: str = Field(unique=True, index=True)
+    username: str = Field(unique=True, index=True)
+    password_hash: str
+    name: str
+    station: str = ""
+    officer_rank: str = ""
+    active: bool = True
+
+class OfficerSession(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    token_hash: str = Field(unique=True, index=True)
+    officer_id: str = Field(index=True)
+    expires_at: float
+
+class AdviceRecord(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    record_id: str = Field(unique=True, index=True)
+    officer_id: str = Field(index=True)
+    created_at: float = 0.0
+    case_ref: str = ""
+    facts_enc: str
+    suggested: str = ""
+    final_sections: str = ""
+    officer_note_enc: str = ""
+
 engine = create_engine("sqlite:///sahara.db", connect_args={"check_same_thread": False})
 
 def init_db():

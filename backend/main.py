@@ -19,6 +19,7 @@ from draft_intent import wants_draft
 from misuse_guard import handle_intent
 from database import init_db, get_session, Helper, HelperAccount, HelperSession, FlaggedMessage, Feedback, Conversation, Message
 from security import hash_password, verify_password, new_token, hash_token, encrypt_text, decrypt_text
+from police import router as police_router
 
 load_dotenv()
 client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
@@ -33,6 +34,7 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("sahara")
 
 app = FastAPI()
+app.include_router(police_router)
 
 app.add_middleware(
     CORSMiddleware,
