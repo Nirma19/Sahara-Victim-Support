@@ -155,7 +155,7 @@ function StartConversationModal({ helper, onClose }) {
   // Warn before a refresh or tab close while the private code is on screen
   React.useEffect(() => {
     if (!codeData) return undefined;
-    const warn = (e) => { e.preventDefault(); e.returnValue = ''; };
+    const warn = (e) => { if (window.__saharaQuickExit) return; e.preventDefault(); e.returnValue = ''; };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [codeData]);
@@ -186,7 +186,7 @@ function StartConversationModal({ helper, onClose }) {
                 </h3>
               </div>
               <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
-                Write this code down. It is the only way back into this conversation. We cannot recover it, and nothing is saved on this device.
+                Write this code down. It is the only way back into this conversation. We cannot recover it, and nothing is saved on this device. If you use Quick Exit before saving it, you can start a new conversation.
               </p>
             </div>
 
@@ -352,7 +352,7 @@ function StartConversationModal({ helper, onClose }) {
                   {msgLen} / 1000
                 </span>
               </div>
-              <textarea
+              <textarea data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
                 id="first-message-textarea"
                 rows={4}
                 value={message}

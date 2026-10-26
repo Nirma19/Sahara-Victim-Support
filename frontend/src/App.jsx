@@ -8,6 +8,7 @@ import HelperDirectoryScreen from './components/HelperDirectoryScreen';
 import HelperApplicationScreen from './components/HelperApplicationScreen';
 import AdminDashboard from './components/AdminDashboard';
 import HelperPortal from './components/HelperPortal';
+import PolicePortal from './components/PolicePortal';
 import PrivateChatScreen from './components/PrivateChatScreen';
 import { EmergencyModalProvider, useEmergencyModal, isMobileDevice } from './components/EmergencyModal';
 
@@ -96,8 +97,29 @@ function AppShell() {
 
   // Safety Quick Exit function
   const handleQuickExit = () => {
-    // Replace current location instantly
-    window.location.replace('https://weather.com');
+    const target = 'https://weather.com';
+    // Never let a "Leave site?" prompt slow the exit down
+    window.__saharaQuickExit = true;
+    // Leave nothing behind on this device: stored ids and preferences, and the clipboard
+    try {
+      localStorage.removeItem('sahara_session_id');
+      localStorage.removeItem('sahara_theme');
+    } catch (e) { /* ignore */ }
+    try {
+      if (navigator.clipboard) navigator.clipboard.writeText(' ').catch(() => {});
+    } catch (e) { /* ignore */ }
+    // Step back to the first Sahara page of this visit, then replace it, so the
+    // Back button does not return to a Sahara page
+    const idx = window.history.state && typeof window.history.state.idx === 'number'
+      ? window.history.state.idx
+      : 0;
+    if (idx > 0) {
+      window.addEventListener('popstate', () => window.location.replace(target), { once: true });
+      window.history.go(-idx);
+      setTimeout(() => window.location.replace(target), 800);
+    } else {
+      window.location.replace(target);
+    }
   };
 
   const path = location.pathname;
@@ -116,6 +138,16 @@ function AppShell() {
     return (
       <Routes>
         <Route path="/helper" element={<HelperPortal />} />
+      </Routes>
+    );
+  }
+
+  // Police section advisor - also rendered outside the victim-facing shell.
+  // Deliberately not linked from any victim page.
+  if (path === '/police') {
+    return (
+      <Routes>
+        <Route path="/police" element={<PolicePortal />} />
       </Routes>
     );
   }
