@@ -25,7 +25,7 @@ load_dotenv()
 logger = logging.getLogger("sahara.police")
 client = genai.Client(
     api_key=os.environ["GEMINI_API_KEY"],
-    http_options=types.HttpOptions(timeout=40000),  # 40 seconds per call
+    http_options=types.HttpOptions(timeout=int(os.environ.get("ADVISOR_TIMEOUT_SECONDS", "60")) * 1000),
 )
 router = APIRouter()
 
@@ -35,6 +35,8 @@ LOGIN_WINDOW_SECONDS = 15 * 60
 FAILED_LOGINS = {}
 RATE_EVENTS = {}
 ADMIN_API_KEY = os.environ.get("ADMIN_API_KEY", "")
+LAST_AI_ERROR = {"text": ""}
+MODEL = os.environ.get("ADVISOR_MODEL", "gemini-flash-latest")
 
 NOTICE = (
     "Decision support only. Not legal advice. The officer is responsible for the sections chosen. "
@@ -65,6 +67,7 @@ def load_bns():
 
 
 def embed_query(text):
+    LAST_AI_ERROR["text"] = ""
     last_error = None
     for attempt in range(3):
         try:
@@ -72,6 +75,7 @@ def embed_query(text):
             return result.embeddings[0].values
         except Exception as e:
             last_error = e
+            LAST_AI_ERROR["text"] = str(e)
             logger.warning(f"Embedding failed (attempt {attempt + 1}): {str(e)[:200]}")
             if attempt < 2:
                 time.sleep(5)
@@ -93,10 +97,10 @@ def search_sections(query, k=10):
 
 # ---------------------------------------------------------------- helpers
 def call_structured(prompt, schema):
-    for attempt in range(3):
+    for attempt in range(2):
         try:
             response = client.models.generate_content(
-                model="gemini-flash-latest",
+                model=MODEL,
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     response_mime_type="application/json",
@@ -109,8 +113,9 @@ def call_structured(prompt, schema):
             logger.warning("Gemini returned unreadable JSON")
             return None
         except Exception as e:
+            LAST_AI_ERROR["text"] = str(e)
             logger.warning(f"Gemini call failed (attempt {attempt + 1}): {str(e)[:200]}")
-            if attempt < 2:
+            if attempt < 1:
                 time.sleep(3)
     return None
 
@@ -134,6 +139,15 @@ def clean_facts(text):
 
 
 def busy():
+    text = LAST_AI_ERROR["text"]
+    if "PerDay" in text or "per day" in text.lower():
+        return HTTPException(
+            status_code=503,
+            detail="The daily limit of the free AI plan has been reached. Try again tomorrow, or turn on billing for the Gemini key.")
+    if "429" in text or "RESOURCE_EXHAUSTED" in text:
+        return HTTPException(
+            status_code=503,
+            detail="The AI service is rate limited right now. Please wait a minute and try again.")
     return HTTPException(status_code=503, detail="The AI service is busy. Please try again in a moment.")
 
 

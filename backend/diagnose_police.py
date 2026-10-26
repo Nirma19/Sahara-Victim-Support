@@ -28,6 +28,7 @@ def stage(title, func):
 
 import police  # noqa: E402
 
+print(f"AI model used for answers: {police.MODEL}")
 stage("1. Loading the official BNS data from disk", police.load_bns)
 if police._SECTIONS:
     print(f"   {len(police._SECTIONS)} sections, {len(police._INDEX)} vectors")

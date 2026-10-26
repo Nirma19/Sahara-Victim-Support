@@ -99,9 +99,9 @@ SCENARIOS = [
      {351, 308}),
 ]
 hits = 0
+saved_facts = SCENARIOS[0][1]
+saved_numbers = []
 if RUN_AI:
-    saved_facts = ""
-    saved_numbers = []
     for label, facts, expected in (SCENARIOS[:1] if QUICK else SCENARIOS):
         r = client.post("/api/police/advise", headers=auth, json={"facts": facts})
         if r.status_code != 200:
