@@ -144,7 +144,7 @@ function HelperLogin({ onLoggedIn, notice }) {
           {notice}
         </div>
       )}
-      <input
+      <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
         type="text"
         value={username}
         onChange={(e) => { setUsername(e.target.value.toLowerCase()); setError(''); }}
@@ -155,7 +155,7 @@ function HelperLogin({ onLoggedIn, notice }) {
         style={inputStyle}
       />
       <div style={{ position: 'relative' }}>
-        <input
+        <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
           type={show ? 'text' : 'password'}
           value={password}
           onChange={(e) => { setPassword(e.target.value); setError(''); }}
@@ -447,7 +447,7 @@ function HelperThread({ token, conversationId, onAuthLost, onChanged, onBack }) 
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
           <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'flex-end' }}>
-            <textarea
+            <textarea data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
               rows={2}
               maxLength={MAX_CHARS}
               value={input}

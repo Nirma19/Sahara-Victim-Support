@@ -472,7 +472,7 @@ export default function ChatScreen({ sessionId }) {
         }}
       >
         {/* Hidden File Input */}
-        <input 
+        <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false" 
           type="file" 
           accept="image/*" 
           ref={fileInputRef} 
@@ -515,7 +515,7 @@ export default function ChatScreen({ sessionId }) {
         )}
 
         {!isRecording && (
-          <input
+          <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
             type="text"
             placeholder="Type your legal or safety query here..."
             value={inputMessage}

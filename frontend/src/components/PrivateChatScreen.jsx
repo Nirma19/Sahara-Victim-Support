@@ -112,7 +112,7 @@ function OpenByCode({ onOpened }) {
       <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
         Type the code you wrote down when you started your conversation. Nothing is remembered on this device, so you will need it each time.
       </p>
-      <input
+      <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
         type="text"
         value={code}
         onChange={(e) => { setCode(e.target.value); setError(''); }}
@@ -208,7 +208,7 @@ function RateModal({ conversationId, secret, onClose, onDone }) {
             </button>
           ))}
         </div>
-        <textarea
+        <textarea data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
           rows={3}
           maxLength={500}
           value={comment}
@@ -266,7 +266,7 @@ function ReportModal({ conversationId, secret, onClose, onDone }) {
         <p style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
           The last few messages will be shared with Sahara administrators for review.
         </p>
-        <textarea
+        <textarea data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
           rows={3}
           maxLength={300}
           value={reason}
@@ -569,7 +569,7 @@ function ChatView({ conversationId, secret, onLeave }) {
             </div>
           )}
           <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'flex-end' }}>
-            <textarea
+            <textarea data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
               rows={2}
               maxLength={MAX_CHARS}
               value={input}

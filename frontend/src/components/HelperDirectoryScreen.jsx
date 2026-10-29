@@ -217,7 +217,7 @@ function StartConversationModal({ helper, onClose }) {
                 borderRadius: 8,
               }}
             >
-              <input
+              <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
                 type="checkbox"
                 id="saved-code-checkbox"
                 checked={savedCode}
@@ -317,7 +317,7 @@ function StartConversationModal({ helper, onClose }) {
                   transition: 'all 0.2s',
                 }}
               >
-                <input
+                <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
                   type="checkbox"
                   id="confirm-adult-checkbox"
                   checked={confirmedAdult}
@@ -505,7 +505,7 @@ export default function HelperDirectoryScreen() {
           {/* Search */}
           <div style={{ position: 'relative' }}>
             <Search size={18} color="var(--text-muted)" style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)' }} />
-            <input
+            <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
               type="text"
               placeholder="Search specialty or language..."
               value={searchTerm}

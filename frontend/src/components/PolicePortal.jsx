@@ -218,7 +218,7 @@ function OfficerLogin({ onLoggedIn, message }) {
           {message}
         </div>
       )}
-      <input
+      <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
         type="text"
         value={username}
         onChange={(e) => { setUsername(e.target.value.toLowerCase()); setError(''); }}
@@ -229,7 +229,7 @@ function OfficerLogin({ onLoggedIn, message }) {
         style={inputStyle}
       />
       <div style={{ position: 'relative' }}>
-        <input
+        <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
           type={show ? 'text' : 'password'}
           value={password}
           onChange={(e) => { setPassword(e.target.value); setError(''); }}
@@ -401,7 +401,7 @@ function SignOff({ token, me, facts, suggested, selected, setSelected, onAuthLos
       </div>
 
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
-        <input
+        <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
           type="number"
           min="1"
           max="999"
@@ -417,7 +417,7 @@ function SignOff({ token, me, facts, suggested, selected, setSelected, onAuthLos
         {manualError && <span style={{ fontSize: '0.8rem', color: '#f87171' }}>{manualError}</span>}
       </div>
 
-      <input
+      <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
         type="text"
         maxLength={60}
         value={caseRef}
@@ -425,7 +425,7 @@ function SignOff({ token, me, facts, suggested, selected, setSelected, onAuthLos
         placeholder="Case reference (optional)"
         style={inputStyle}
       />
-      <textarea
+      <textarea data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
         rows={2}
         maxLength={500}
         value={note}
@@ -435,7 +435,7 @@ function SignOff({ token, me, facts, suggested, selected, setSelected, onAuthLos
       />
 
       <label style={{ display: 'flex', alignItems: 'flex-start', gap: '0.6rem', cursor: 'pointer', fontSize: '0.86rem', color: 'var(--text-primary)', lineHeight: 1.5 }}>
-        <input
+        <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
           type="checkbox"
           checked={confirmed}
           onChange={(e) => setConfirmed(e.target.checked)}
@@ -470,7 +470,7 @@ function SignOff({ token, me, facts, suggested, selected, setSelected, onAuthLos
           <div style={{ color: '#10b981', fontWeight: 700, fontSize: '0.9rem' }}>
             Record saved. ID: {saved.recordId}
           </div>
-          <textarea readOnly rows={9} value={saved.noteText} style={{ ...inputStyle, fontFamily: 'monospace', fontSize: '0.8rem' }} />
+          <textarea data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false" readOnly rows={9} value={saved.noteText} style={{ ...inputStyle, fontFamily: 'monospace', fontSize: '0.8rem' }} />
           <button
             type="button"
             className="btn-secondary"
@@ -536,7 +536,7 @@ function SuggestPanel({ token, me, onAuthLost }) {
         <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
           Describe what happened in plain words (English or Hindi). Facts only. Do not type real names, phone numbers or addresses.
         </div>
-        <textarea
+        <textarea data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
           id="facts-box"
           rows={7}
           maxLength={FACTS_MAX}
@@ -719,7 +719,7 @@ function CheckPanel({ token, me, onAuthLost }) {
         <label htmlFor="check-facts-box" style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
           Check the section you plan to use
         </label>
-        <textarea
+        <textarea data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
           id="check-facts-box"
           rows={6}
           maxLength={FACTS_MAX}
@@ -729,7 +729,7 @@ function CheckPanel({ token, me, onAuthLost }) {
           style={{ ...inputStyle, resize: 'vertical' }}
         />
         <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center', flexWrap: 'wrap' }}>
-          <input
+          <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
             type="number"
             min="1"
             max="999"

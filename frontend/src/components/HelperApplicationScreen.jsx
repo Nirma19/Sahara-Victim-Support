@@ -548,7 +548,7 @@ export default function HelperApplicationScreen() {
               <label style={{ display: 'block', fontSize: '0.86rem', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '0.4rem' }}>
                 Full Name <span style={{ color: 'var(--accent-sos)' }}>*</span>
               </label>
-              <input
+              <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
                 type="text"
                 name="name"
                 value={formData.name}
@@ -600,7 +600,7 @@ export default function HelperApplicationScreen() {
                   <label style={{ display: 'block', fontSize: '0.86rem', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '0.4rem' }}>
                     What is your credential? <span style={{ color: 'var(--accent-sos)' }}>*</span>
                   </label>
-                  <input
+                  <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
                     type="text"
                     name="other_credential"
                     value={formData.other_credential}
@@ -630,7 +630,7 @@ export default function HelperApplicationScreen() {
               <label style={{ display: 'block', fontSize: '0.86rem', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '0.4rem' }}>
                 {currentConfig.label} <span style={{ color: 'var(--accent-sos)' }}>*</span>
               </label>
-              <input
+              <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
                 type="text"
                 name="credential_number"
                 value={formData.credential_number}
@@ -669,7 +669,7 @@ export default function HelperApplicationScreen() {
                 </label>
                 {formData.credential_type === 'Other' ? (
                   <>
-                    <input
+                    <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
                       type="text"
                       name="other_specialty"
                       value={formData.other_specialty}
@@ -718,7 +718,7 @@ export default function HelperApplicationScreen() {
                 <label style={{ display: 'block', fontSize: '0.86rem', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '0.4rem' }}>
                   Languages Spoken <span style={{ color: 'var(--accent-sos)' }}>*</span>
                 </label>
-                <input
+                <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
                   type="text"
                   name="languages"
                   value={formData.languages}
@@ -772,7 +772,7 @@ export default function HelperApplicationScreen() {
                 <label style={{ display: 'block', fontSize: '0.86rem', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '0.4rem' }}>
                   City <span style={{ color: 'var(--accent-sos)' }}>*</span>
                 </label>
-                <input
+                <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
                   type="text"
                   name="city"
                   list="city-suggestions"
@@ -809,7 +809,7 @@ export default function HelperApplicationScreen() {
               <label style={{ display: 'block', fontSize: '0.86rem', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '0.4rem' }}>
                 Choose a username <span style={{ color: 'var(--accent-sos)' }}>*</span>
               </label>
-              <input
+              <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
                 type="text"
                 value={username}
                 onChange={(e) => {
@@ -850,7 +850,7 @@ export default function HelperApplicationScreen() {
                   Create a password <span style={{ color: 'var(--accent-sos)' }}>*</span>
                 </label>
                 <div style={{ position: 'relative' }}>
-                  <input
+                  <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
                     type={showPassword ? 'text' : 'password'}
                     value={password}
                     onChange={(e) => {
@@ -904,7 +904,7 @@ export default function HelperApplicationScreen() {
                   Confirm password <span style={{ color: 'var(--accent-sos)' }}>*</span>
                 </label>
                 <div style={{ position: 'relative' }}>
-                  <input
+                  <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
                     type={showConfirmPassword ? 'text' : 'password'}
                     value={confirmPassword}
                     onChange={(e) => {
@@ -1034,7 +1034,7 @@ export default function HelperApplicationScreen() {
                   lineHeight: 1.4,
                 }}
               >
-                <input
+                <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
                   type="checkbox"
                   checked={acceptedTerms}
                   onChange={(e) => setAcceptedTerms(e.target.checked)}
@@ -1185,7 +1185,7 @@ export default function HelperApplicationScreen() {
         <form onSubmit={handleCheckStatus} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '1rem' }}>
           <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
             {/* Username input */}
-            <input
+            <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
               type="text"
               placeholder="Username"
               value={statusUsername}
@@ -1205,7 +1205,7 @@ export default function HelperApplicationScreen() {
             />
             {/* Password input with eye toggle */}
             <div style={{ position: 'relative', flex: 1, minWidth: '180px' }}>
-              <input
+              <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
                 type={showStatusPassword ? 'text' : 'password'}
                 placeholder="Password"
                 value={statusPassword}

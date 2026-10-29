@@ -407,7 +407,7 @@ function AuthGate({ onAuth, theme, toggleTheme }) {
         <form onSubmit={handleSubmit} className="admin-auth-form">
           <div className={`admin-input-wrap ${focused ? 'input-focused' : ''}`}>
             <span className="admin-input-prefix">🔑</span>
-            <input
+            <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
               id="admin-key-input"
               type={showKey ? 'text' : 'password'}
               value={key}

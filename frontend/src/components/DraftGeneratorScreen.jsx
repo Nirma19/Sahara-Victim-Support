@@ -167,7 +167,7 @@ export default function DraftGeneratorScreen({ sessionId }) {
           <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: '600', color: 'var(--text-primary)', marginBottom: '0.4rem' }}>
             Date, Time & Location (Optional)
           </label>
-          <input
+          <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
             type="text"
             placeholder="e.g. 26 Sept 2026, 4:30 PM, Bengaluru / Online"
             value={dateLocation}
@@ -189,7 +189,7 @@ export default function DraftGeneratorScreen({ sessionId }) {
           <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: '600', color: 'var(--text-primary)', marginBottom: '0.4rem' }}>
             What Happened? (Key Facts)
           </label>
-          <textarea
+          <textarea data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
             rows={5}
             placeholder="Describe chronological events, unauthorized transactions, or threats received..."
             value={narrative}
@@ -212,7 +212,7 @@ export default function DraftGeneratorScreen({ sessionId }) {
           <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: '600', color: 'var(--text-primary)', marginBottom: '0.4rem' }}>
             Evidence Available
           </label>
-          <input
+          <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
             type="text"
             placeholder="e.g. Screenshots of WhatsApp chats, Bank transaction ID #9821, Audio clip"
             value={evidenceList}
@@ -334,7 +334,7 @@ export default function DraftGeneratorScreen({ sessionId }) {
           </p>
 
           <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.75rem' }}>
-            <input
+            <input data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
               type="text"
               placeholder="e.g. Police must register Zero FIR regardless of jurisdiction"
               value={claimToVerify}
