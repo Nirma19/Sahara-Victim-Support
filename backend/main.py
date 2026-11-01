@@ -205,10 +205,10 @@ def call_gemini_structured(prompt, schema, temperature=0.2):
 def parse_json(raw_text, fallback):
     try:
         parsed = json.loads(raw_text)
-        logger.info(f"Parsed OK: {parsed}")
+        logger.info("Parsed OK")
         return parsed
     except (json.JSONDecodeError, TypeError):
-        logger.warning(f"JSON parse failed. Raw: {raw_text!r}")
+        logger.warning(f"JSON parse failed (reply length {len(raw_text or '')})")
         return fallback
 
 def build_prompt(task_rules, task_context, query_text, history=""):

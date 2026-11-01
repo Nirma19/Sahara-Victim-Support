@@ -204,6 +204,11 @@ function StartConversationModal({ helper, onClose }) {
               </button>
             </div>
 
+            <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', lineHeight: 1.5, marginTop: '-0.5rem' }}>
+              Writing the code down is safer than copying it. A copied code can stay in your clipboard history,
+              and some browser extensions can read it.
+            </p>
+
             {/* Save checkbox */}
             <label
               style={{

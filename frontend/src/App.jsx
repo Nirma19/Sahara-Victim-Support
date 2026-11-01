@@ -10,6 +10,7 @@ import AdminDashboard from './components/AdminDashboard';
 import HelperPortal from './components/HelperPortal';
 import PolicePortal from './components/PolicePortal';
 import PrivateChatScreen from './components/PrivateChatScreen';
+import PrivacyScreen from './components/PrivacyScreen';
 import { EmergencyModalProvider, useEmergencyModal, isMobileDevice } from './components/EmergencyModal';
 
 // ── Conversation context ───────────────────────────────────────────────────────
@@ -323,6 +324,23 @@ function AppShell() {
 
       {/* 4. Active Screen View */}
       <main className="main-content">
+        {['/', '/helpers', '/directory', '/private-chat'].includes(path) && (
+          <div
+            style={{
+              display: 'flex', alignItems: 'flex-start', gap: '0.6rem', padding: '0.7rem 1rem',
+              marginBottom: '1rem', borderRadius: 10, background: 'rgba(245,158,11,0.1)',
+              border: '1px solid rgba(245,158,11,0.35)', color: 'var(--text-secondary)',
+              fontSize: '0.84rem', lineHeight: 1.5,
+            }}
+          >
+            <EyeOff size={16} color="#d97706" style={{ flexShrink: 0, marginTop: 3 }} />
+            <span>
+              Using a shared or monitored device? Open Sahara in a private window, where browser extensions are usually off,
+              and write your private code down instead of copying it.{' '}
+              <Link to="/privacy" style={{ color: 'var(--accent-primary)' }}>How we protect your privacy</Link>
+            </span>
+          </div>
+        )}
         <Routes>
           <Route path="/" element={<EntryScreen onEmergencyClick={openEmergencyModal} />} />
           <Route path="/chat" element={<ChatScreen sessionId={sessionId} />} />
@@ -331,6 +349,7 @@ function AppShell() {
           <Route path="/directory" element={<HelperDirectoryScreen sessionId={sessionId} />} />
           <Route path="/become-helper" element={<HelperApplicationScreen />} />
           <Route path="/private-chat" element={<PrivateChatScreen />} />
+          <Route path="/privacy" element={<PrivacyScreen />} />
         </Routes>
         {/* /admin is handled above, outside this shell */}
       </main>
@@ -373,6 +392,13 @@ function AppShell() {
             style={{ color: 'var(--text-muted)', fontSize: '0.78rem', textDecoration: 'none' }}
           >
             Helper login
+          </Link>
+          <span style={{ margin: '0 0.5rem', color: 'var(--text-muted)' }}>|</span>
+          <Link
+            to="/privacy"
+            style={{ color: 'var(--text-muted)', fontSize: '0.78rem', textDecoration: 'none' }}
+          >
+            Privacy and safety
           </Link>
         </div>
       </footer>

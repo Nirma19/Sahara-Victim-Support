@@ -89,7 +89,7 @@ flowchart LR
 | 18+ gate for messaging. Child-abuse reporting points to Childline (1098) and a trusted adult. | A minor's protection needs adult involvement, so the anonymous flow is not copied for them. |
 | Police advisor: guard against invented section numbers, officer sign-off, facts stored encrypted and hidden from admins. | The cost of a wrong legal suggestion is high, so a human stays responsible. |
 | Risk banner, emergency numbers and claim-check fail-safes work when the AI is unavailable. | Safety information must not depend on a third-party service. |
-| Sensitive text boxes (AI chat, private chat, helper replies, complaint details, police facts) opt out of browser grammar and writing tools. | Those tools can send what you type to their own servers. This is an opt-out request that Grammarly honors, not a guarantee against every extension. |
+| Sensitive text boxes (AI chat, private chat, helper replies, complaint details, police facts) opt out of browser grammar and writing tools. | Those tools can send what you type to their own servers. The attributes are Grammarly's own opt-out signal. Other tools may ignore them, and no website can block an extension a user has installed, so the app advises a private window. |
 | The helper directory shows only specialty, languages and rating. Helper names, location and the IP used to apply are visible to admins only, and applicants are told so on the form. | Protects privacy while keeping helpers accountable. |
 | Conversations are deleted 30 days after the last activity. Reviewed flags are deleted after 180 days. Unreviewed flags and flags about revoked helpers are kept. | Data minimisation without losing evidence of wrongdoing. |
 
@@ -211,7 +211,7 @@ The AI tests use real model calls. The free Gemini plan allows only a small numb
 - **Image and voice chat.** Tested through the API, not yet through the browser UI.
 - **English-only interface.** Chat replies follow the language the person writes in, but the buttons, labels and notices are English.
 - **Phones.** The screens were built to be mobile-friendly but have not been tested on real phones yet.
-- **Browser extensions.** Sensitive text boxes opt out of Grammarly-style tools, which is a request they honor, not a guarantee. Other extensions can still read a page, so use a private window on a trusted device.
+- **Browser extensions.** Sensitive text boxes carry Grammarly's opt-out attributes. Other tools may ignore them. No website can block an extension a user has installed: one with page access can read what is typed, including a private chat and a private code that was copied to the clipboard. Browsers turn extensions off in private windows by default, so use one on a trusted device. Police officers should use a managed browser profile with no extensions.
 - **Not deployment-ready.** Needs HTTPS, restricted CORS, no-access-log, proxy-aware IP handling, rate limiting on public endpoints, a legal review of how helper and officer data is kept, and a database beyond SQLite.
 - **Helper verification is manual** (an admin checks the credential number). There is no document upload.
 
