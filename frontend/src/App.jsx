@@ -9,6 +9,7 @@ import HelperApplicationScreen from './components/HelperApplicationScreen';
 import AdminDashboard from './components/AdminDashboard';
 import HelperPortal from './components/HelperPortal';
 import PolicePortal from './components/PolicePortal';
+import AdminPoliceRecords from './components/AdminPoliceRecords';
 import PrivateChatScreen from './components/PrivateChatScreen';
 import PrivacyScreen from './components/PrivacyScreen';
 import { EmergencyModalProvider, useEmergencyModal, isMobileDevice } from './components/EmergencyModal';
@@ -149,6 +150,15 @@ function AppShell() {
     return (
       <Routes>
         <Route path="/police" element={<PolicePortal />} />
+      </Routes>
+    );
+  }
+
+  // Admin view of police advisor records (metadata only, never the facts)
+  if (path === '/admin/police') {
+    return (
+      <Routes>
+        <Route path="/admin/police" element={<AdminPoliceRecords />} />
       </Routes>
     );
   }
