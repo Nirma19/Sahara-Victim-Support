@@ -337,8 +337,13 @@ function AuthGate({ onAuth, theme, toggleTheme }) {
     setError('');
     try {
       const res = await adminFetch('/api/admin/pending-helpers', key.trim());
-      if (res.status === 401) { setError('Invalid admin key. Try again.'); }
-      else { onAuth(key.trim()); }
+      if (res.ok) {
+        onAuth(key.trim());
+      } else if (res.status === 401) {
+        setError('Invalid admin key. Try again.');
+      } else {
+        setError('Authentication failed. Please try again.');
+      }
     } catch {
       setError('Could not reach the server. Is the backend running?');
     } finally { setLoading(false); }
