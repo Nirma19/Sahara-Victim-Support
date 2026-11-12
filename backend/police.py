@@ -114,7 +114,12 @@ def call_one_model(model_name, prompt, schema, attempts):
                     temperature=0,
                 ),
             )
-            return json.loads(response.text)
+            parsed = json.loads(response.text)
+            if not isinstance(parsed, dict):
+                LAST_AI_ERROR.set("unreadable_json")
+                logger.warning("Gemini returned non-dict JSON")
+                return None
+            return parsed
         except (json.JSONDecodeError, TypeError, ValueError):
             LAST_AI_ERROR.set("unreadable_json")
             logger.warning("Gemini returned unreadable JSON")
@@ -201,6 +206,18 @@ def string_list(value, limit=6):
     if not isinstance(value, list):
         return []
     return [str(v) for v in value][:limit]
+
+
+def parse_section_number(value):
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        s = value.strip()
+        if s.isascii() and s.isdigit():
+            return int(s)
+    return None
 
 
 # ---------------------------------------------------------------- schemas
@@ -404,9 +421,14 @@ def advise(request: AdviseRequest, officer_id: str = Depends(require_officer)):
     allowed = set(numbers)
     suggestions = []
     seen = set()
-    for item in result.get("suggestions", []):
-        n = item.get("section")
-        if n not in allowed or n not in _SECTIONS or n in seen:
+    raw_suggestions = result.get("suggestions")
+    if not isinstance(raw_suggestions, list):
+        raw_suggestions = []
+    for item in raw_suggestions:
+        if not isinstance(item, dict):
+            continue
+        n = parse_section_number(item.get("section"))
+        if n is None or n not in allowed or n not in _SECTIONS or n in seen:
             continue  # the guard: only sections we showed the AI, and that exist
         seen.add(n)
         s = _SECTIONS[n]
@@ -453,16 +475,23 @@ def check_section(request: CheckRequest, officer_id: str = Depends(require_offic
     result = call_structured(build_check_prompt(facts, request.section, others), CHECK_SCHEMA)
     if result is None:
         raise busy()
+    raw_alternatives = result.get("closer_alternatives")
+    if not isinstance(raw_alternatives, list):
+        raw_alternatives = []
     alternatives = []
-    for alt in result.get("closer_alternatives", []):
-        n = alt.get("section")
-        if n in others and n in _SECTIONS and n not in [a["number"] for a in alternatives]:
+    for alt in raw_alternatives:
+        if not isinstance(alt, dict):
+            continue
+        n = parse_section_number(alt.get("section"))
+        if n is not None and n in others and n in _SECTIONS and n not in [a["number"] for a in alternatives]:
             alternatives.append({"number": n, "title": _SECTIONS[n]["title"], "why": str(alt.get("why", ""))})
     s = _SECTIONS[request.section]
+    raw_verdict = result.get("verdict")
+    verdict = raw_verdict if raw_verdict in ("fits", "partly_fits", "does_not_fit") else "partly_fits"
     return {
         "section": {"number": s["number"], "title": s["title"], "chapter": s["chapter"],
                     "official_text": s["text"]},
-        "verdict": result.get("verdict", "partly_fits"),
+        "verdict": verdict,
         "supporting_facts": string_list(result.get("supporting_facts")),
         "missing_elements": string_list(result.get("missing_elements")),
         "questions_for_complainant": string_list(result.get("questions_for_complainant")),
