@@ -10,6 +10,7 @@ import logging
 import os
 import time
 import uuid
+from contextvars import ContextVar
 
 import numpy as np
 from dotenv import load_dotenv
@@ -36,7 +37,7 @@ LOGIN_WINDOW_SECONDS = 15 * 60
 FAILED_LOGINS = {}
 RATE_EVENTS = {}
 ADMIN_API_KEY = os.environ.get("ADMIN_API_KEY", "")
-LAST_AI_ERROR = {"text": ""}
+LAST_AI_ERROR: ContextVar[str] = ContextVar("LAST_AI_ERROR", default="")
 MODEL = os.environ.get("ADVISOR_MODEL", "gemini-flash-latest")
 FALLBACK_MODEL = os.environ.get("ADVISOR_FALLBACK_MODEL", "").strip()
 CACHE_SECONDS = 30 * 60
@@ -72,7 +73,7 @@ def load_bns():
 
 
 def embed_query(text):
-    LAST_AI_ERROR["text"] = ""
+    LAST_AI_ERROR.set("")
     last_error = None
     for attempt in range(3):
         try:
@@ -80,7 +81,7 @@ def embed_query(text):
             return result.embeddings[0].values
         except Exception as e:
             last_error = e
-            LAST_AI_ERROR["text"] = str(e)
+            LAST_AI_ERROR.set(str(e))
             logger.warning(f"Embedding failed (attempt {attempt + 1}): {str(e)[:200]}")
             if attempt < 2:
                 time.sleep(5)
@@ -115,10 +116,11 @@ def call_one_model(model_name, prompt, schema, attempts):
             )
             return json.loads(response.text)
         except (json.JSONDecodeError, TypeError, ValueError):
+            LAST_AI_ERROR.set("unreadable_json")
             logger.warning("Gemini returned unreadable JSON")
             return None
         except Exception as e:
-            LAST_AI_ERROR["text"] = str(e)
+            LAST_AI_ERROR.set(str(e))
             logger.warning(f"Gemini call failed (attempt {attempt + 1}): {str(e)[:200]}")
             if "PerDay" in str(e) or "per day" in str(e).lower():
                 return None  # a daily limit will not clear by retrying
@@ -131,6 +133,7 @@ def call_structured(prompt, schema):
     """Try the main model, then the fallback model if one is set.
     Answers are cached in memory for a short time, so repeating a request
     does not use more of the daily allowance."""
+    LAST_AI_ERROR.set("")
     key = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
     hit = RESULT_CACHE.get(key)
     if hit and hit[0] > time.time():
@@ -149,6 +152,7 @@ def call_structured(prompt, schema):
             if len(RESULT_CACHE) >= 200:
                 RESULT_CACHE.clear()
             RESULT_CACHE[key] = (time.time() + CACHE_SECONDS, result)
+            LAST_AI_ERROR.set("")
             return result
         logger.warning(f"Model {name} did not answer")
     return None
@@ -173,7 +177,7 @@ def clean_facts(text):
 
 
 def busy():
-    text = LAST_AI_ERROR["text"]
+    text = LAST_AI_ERROR.get()
     if "PerDay" in text or "per day" in text.lower():
         return HTTPException(
             status_code=503,
