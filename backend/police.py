@@ -58,8 +58,9 @@ def load_bns():
     global _SECTIONS, _INDEX
     if _SECTIONS is not None and _INDEX is not None:
         return
-    sec_path = os.path.join("data", "bns_sections.json")
-    idx_path = os.path.join("data", "bns_index.json")
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    sec_path = os.path.join(base_dir, "data", "bns_sections.json")
+    idx_path = os.path.join(base_dir, "data", "bns_index.json")
     if not (os.path.exists(sec_path) and os.path.exists(idx_path)):
         raise HTTPException(
             status_code=503,
