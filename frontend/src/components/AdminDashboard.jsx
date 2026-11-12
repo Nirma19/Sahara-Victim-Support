@@ -1129,6 +1129,20 @@ export default function AdminDashboard() {
   });
   const [helperLookup, setHelperLookup] = useState({});
 
+  const lockDashboard = useCallback(() => {
+    setAdminKey(null);
+    setActiveTab('pending');
+    setSelectedHelper(null);
+    setTabCounts({
+      pending: 0,
+      all_helpers: 0,
+      verified: 0,
+      flagged: 0,
+      feedback: 0,
+    });
+    setHelperLookup({});
+  }, []);
+
   const refreshCountsAndHelpers = useCallback(async () => {
     if (!adminKey) return;
     try {
@@ -1146,7 +1160,7 @@ export default function AdminDashboard() {
         flaggedRes.status === 401 ||
         feedbackRes.status === 401
       ) {
-        setAdminKey(null);
+        lockDashboard();
         return;
       }
 
@@ -1209,7 +1223,7 @@ export default function AdminDashboard() {
     } catch {
       // quiet fail
     }
-  }, [adminKey]);
+  }, [adminKey, lockDashboard]);
 
   useEffect(() => {
     if (adminKey) {
@@ -1226,7 +1240,7 @@ export default function AdminDashboard() {
     setThemeState(next);
   };
 
-  const handleUnauthorized = () => setAdminKey(null);
+  const handleUnauthorized = () => lockDashboard();
 
   if (!adminKey) return <AuthGate onAuth={setAdminKey} theme={theme} toggleTheme={toggleTheme} />;
 
@@ -1303,7 +1317,7 @@ export default function AdminDashboard() {
             <button className="admin-theme-btn" onClick={toggleTheme} title="Toggle light/dark mode">
               {theme === 'dark' ? '🌙 Dark mode' : '☀️ Light mode'}
             </button>
-            <button className="admin-sidebar-logout" onClick={() => setAdminKey(null)}>
+            <button className="admin-sidebar-logout" onClick={() => lockDashboard()}>
               🔓 Lock Dashboard
             </button>
           </div>

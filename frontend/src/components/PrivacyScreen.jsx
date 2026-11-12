@@ -28,7 +28,7 @@ const SECTIONS = [
     blocks: [
       {
         heading: 'AI assistant and complaint drafts',
-        text: "What you type, and any photo or voice note you send, goes to an AI service (Google Gemini) to produce an answer. Sahara does not save it in its database. Server logs are meant to record technical events, not the text of your messages.",
+        text: "What you type, and any photo or voice note you send, goes to an AI service (Google Gemini) to produce an answer. Sahara does not save it in its database. While this prototype runs on Google's free plan, Google's terms may allow it to use what you send to improve its products. Paid plans do not. Server logs are meant to record technical events, not the text of your messages.",
       },
       {
         heading: 'Private conversations with helpers',
