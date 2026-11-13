@@ -995,7 +995,7 @@ function FlaggedMessages({ adminKey, onUnauthorized, onSelectHelper, onCountsCha
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flex: '1 1 300px' }}>
           <span style={{ fontSize: '1rem' }}>ℹ️</span>
           <span>
-            Reviewed messages older than 180 days are deleted automatically. Unreviewed messages and messages from revoked helpers are kept.
+            Cleanup runs when the server starts or when an administrator selects Run cleanup now. It deletes reviewed messages older than 180 days, except messages associated with rejected helpers. Unreviewed messages are retained.
           </span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
