@@ -1,6 +1,8 @@
 from typing import Optional
 from datetime import datetime, timezone
 from sqlmodel import SQLModel, Field, create_engine, Session
+from pathlib import Path
+from sqlalchemy.engine import URL
 
 def utc_now():
     return datetime.now(timezone.utc)
@@ -94,7 +96,13 @@ class AdviceRecord(SQLModel, table=True):
     final_sections: str = ""
     officer_note_enc: str = ""
 
-engine = create_engine("sqlite:///sahara.db", connect_args={"check_same_thread": False})
+DATABASE_PATH = Path(__file__).resolve().with_name("sahara.db")
+DATABASE_URL = URL.create("sqlite", database=str(DATABASE_PATH))
+
+engine = create_engine(
+    DATABASE_URL,
+    connect_args={"check_same_thread": False},
+)
 
 def init_db():
     SQLModel.metadata.create_all(engine)
