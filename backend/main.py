@@ -176,7 +176,11 @@ def call_gemini_simple(contents_list):
             )
             return response.text.strip()
         except (errors.ServerError, errors.ClientError) as e:
-            logger.warning(f"Gemini call failed (attempt {attempt+1}): {e}")
+            logger.warning(
+                "Gemini call failed (attempt %s; error type: %s)",
+                attempt + 1,
+                type(e).__name__,
+            )
             if attempt < 2:
                 time.sleep(3)
             else:
@@ -196,7 +200,11 @@ def call_gemini_structured(prompt, schema, temperature=0.2):
             )
             return response.text
         except (errors.ServerError, errors.ClientError) as e:
-            logger.warning(f"Gemini call failed (attempt {attempt+1}): {e}")
+            logger.warning(
+                "Gemini call failed (attempt %s; error type: %s)",
+                attempt + 1,
+                type(e).__name__,
+            )
             if attempt < 2:
                 time.sleep(3)
             else:
@@ -915,7 +923,10 @@ def helper_message(request: HelperMessageRequest, auth_helper_id: str = Depends(
             )
             session.add(flagged_entry)
             session.commit()
-            logger.warning(f"FLAGGED helper message from {request.helper_id}: {check['explanation']}")
+            logger.warning(
+                "Flagged helper message (verdict=%s)",
+                check["verdict"],
+            )
             delivered_message += ("\n\n[Note: part of this message may not match verified "
                                    "information. Please double-check with an official source.]")
 
