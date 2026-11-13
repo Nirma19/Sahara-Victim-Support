@@ -679,11 +679,11 @@ def victim_get_messages(conversation_id: str, request: VictimFetchRequest):
 @app.post("/api/conversations/{conversation_id}/send")
 def victim_send(conversation_id: str, request: VictimSendRequest):
     text = clean_message(request.message)
-    if rate_limited("vsend:" + conversation_id, 20, 600):
-        raise HTTPException(status_code=429, detail="You are sending messages very fast. Please wait a moment.")
     urgent = check_risk(text)[0]
     with get_session() as session:
         convo = get_victim_conversation(session, conversation_id, request.secret)
+        if rate_limited("vsend:" + conversation_id, 20, 600):
+            raise HTTPException(status_code=429, detail="You are sending messages very fast. Please wait a moment.")
         if convo.status in ("declined", "closed", "expired"):
             raise HTTPException(status_code=409, detail=f"This conversation is {convo.status}. You can start a new one with another helper, or call 181.")
         if convo.status == "pending":
@@ -795,10 +795,10 @@ def helper_send(conversation_id: str, request: HelperSendRequest,
                 background_tasks: BackgroundTasks,
                 helper_id: str = Depends(require_helper)):
     text = clean_message(request.message)
-    if rate_limited("hsend:" + helper_id, 60, 600):
-        raise HTTPException(status_code=429, detail="You are sending messages very fast. Please wait a moment.")
     with get_session() as session:
         convo = get_helper_conversation(session, conversation_id, helper_id)
+        if rate_limited("hsend:" + helper_id, 60, 600):
+            raise HTTPException(status_code=429, detail="You are sending messages very fast. Please wait a moment.")
         if convo.status in ("declined", "closed", "expired"):
             raise HTTPException(status_code=409, detail=f"This conversation is {convo.status}.")
         flags, caution = scan_helper_message(text)

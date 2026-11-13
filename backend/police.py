@@ -523,6 +523,8 @@ def record_decision(request: RecordRequest, officer_id: str = Depends(require_of
     if not finals or len(finals) > 10 or any(n not in _SECTIONS for n in finals):
         raise HTTPException(status_code=422, detail="Choose 1 to 10 valid BNS section numbers.")
     suggested = sorted(set(n for n in request.suggested_sections if n in _SECTIONS))
+    if not rate_ok("record:" + officer_id, 30, 600):
+        raise HTTPException(status_code=429, detail="Too many record submissions. Please wait a few minutes.")
     record_id = uuid.uuid4().hex[:12]
     note = (request.note or "").strip()[:500]
     with get_session() as session:
