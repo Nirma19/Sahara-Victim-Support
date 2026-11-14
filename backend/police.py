@@ -36,7 +36,7 @@ MAX_FAILED_LOGINS = 5
 LOGIN_WINDOW_SECONDS = 15 * 60
 FAILED_LOGINS = {}
 RATE_EVENTS = {}
-ADMIN_API_KEY = os.environ.get("ADMIN_API_KEY", "")
+POLICE_ADMIN_API_KEY = os.environ.get("POLICE_ADMIN_API_KEY", "")
 LAST_AI_ERROR: ContextVar[str] = ContextVar("LAST_AI_ERROR", default="")
 MODEL = os.environ.get("ADVISOR_MODEL", "gemini-flash-latest")
 FALLBACK_MODEL = os.environ.get("ADVISOR_FALLBACK_MODEL", "").strip()
@@ -348,9 +348,9 @@ def require_officer(authorization: str = Header(None)):
         return officer.officer_id
 
 
-def require_admin(x_admin_key: str = Header(None)):
-    if not ADMIN_API_KEY or x_admin_key != ADMIN_API_KEY:
-        raise HTTPException(status_code=401, detail="Invalid or missing admin key")
+def require_police_admin(x_admin_key: str = Header(None)):
+    if not POLICE_ADMIN_API_KEY or x_admin_key != POLICE_ADMIN_API_KEY:
+        raise HTTPException(status_code=401, detail="Invalid or missing Police Admin key")
     return True
 
 
@@ -560,7 +560,7 @@ def my_records(officer_id: str = Depends(require_officer)):
 
 
 @router.get("/api/admin/police-records")
-def admin_police_records(admin: bool = Depends(require_admin)):
+def admin_police_records(admin: bool = Depends(require_police_admin)):
     # Metadata only. Admins do not see the facts an officer typed.
     with get_session() as session:
         rows = session.exec(

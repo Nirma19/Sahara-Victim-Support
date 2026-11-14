@@ -16,7 +16,8 @@ load_dotenv()
 
 BASE = "http://127.0.0.1:8000"
 USERNAME, PASSWORD = "demo_officer", "***REMOVED***"
-ADMIN_KEY = os.environ.get("ADMIN_API_KEY", "")
+GENERAL_ADMIN_KEY = os.environ.get("ADMIN_API_KEY", "")
+POLICE_ADMIN_KEY = os.environ.get("POLICE_ADMIN_API_KEY", "")
 RUN_AI = "--no-ai" not in sys.argv
 QUICK = "--quick" in sys.argv   # one scenario and the two section checks: 3 AI calls
 client = httpx.Client(base_url=BASE, timeout=150)
@@ -157,14 +158,31 @@ check("the officer can read their own record (facts decrypt correctly)", ok, r.t
 # ---- admin view must not contain the facts ----
 r = client.get("/api/admin/police-records")
 check("admin list needs the admin key", r.status_code == 401, r.text)
-if ADMIN_KEY:
-    r = client.get("/api/admin/police-records", headers={"X-Admin-Key": ADMIN_KEY})
+if POLICE_ADMIN_KEY:
+    r = client.get("/api/admin/police-records", headers={"X-Admin-Key": POLICE_ADMIN_KEY})
     rows = r.json() if r.status_code == 200 else []
     ok = r.status_code == 200 and any(x["record_id"] == record_id for x in rows)
     check("admin can see the record details (who, when, sections)", ok, r.text)
     check("admin list does NOT include the facts", all("facts" not in x for x in rows), rows[:1])
 else:
-    print("SKIP  admin checks (ADMIN_API_KEY not found in .env)")
+    print("SKIP  police admin checks (POLICE_ADMIN_API_KEY not found in .env)")
+
+
+# ---- admin credentials must not cross between admin areas ----
+if GENERAL_ADMIN_KEY and POLICE_ADMIN_KEY:
+    r = client.get(
+        "/api/admin/police-records",
+        headers={"X-Admin-Key": GENERAL_ADMIN_KEY},
+    )
+    check("general admin key is refused by police admin", r.status_code == 401, r.text)
+
+    r = client.get(
+        "/api/admin/pending-helpers",
+        headers={"X-Admin-Key": POLICE_ADMIN_KEY},
+    )
+    check("police admin key is refused by general admin", r.status_code == 401, r.text)
+else:
+    print("SKIP  cross-admin isolation checks (one or both admin keys missing)")
 
 # ---- logout ----
 client.post("/api/police/logout", headers=auth)

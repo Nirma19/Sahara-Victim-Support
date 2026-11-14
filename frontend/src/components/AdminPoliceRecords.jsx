@@ -96,7 +96,7 @@ function KeyGate({ onUnlocked }) {
     try {
       const { ok, status, data } = await fetchRecords(keyInput);
       if (status === 401) {
-        setError('Invalid admin key.');
+        setError('Invalid Police Admin key.');
         return;
       }
       if (!ok || !Array.isArray(data)) {
@@ -118,7 +118,7 @@ function KeyGate({ onUnlocked }) {
         <h2 style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--text-primary)' }}>Police advisor records</h2>
       </div>
       <p style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
-        Enter the admin key. It is kept in memory only.
+        Enter the Police Admin key. It is kept in memory only.
       </p>
       <div style={{ position: 'relative' }}>
         <input
@@ -126,7 +126,7 @@ function KeyGate({ onUnlocked }) {
           value={keyInput}
           onChange={(e) => { setKeyInput(e.target.value); setError(''); }}
           onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
-          placeholder="Admin key"
+          placeholder="Police Admin key"
           autoComplete="off"
           style={{ ...inputStyle, paddingRight: '2.75rem' }}
         />
