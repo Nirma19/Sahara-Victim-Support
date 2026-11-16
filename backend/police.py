@@ -10,6 +10,8 @@ import logging
 import os
 import time
 import uuid
+import sqlite3
+from contextlib import contextmanager
 from contextvars import ContextVar
 
 import numpy as np
@@ -18,9 +20,19 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from google import genai
 from google.genai import errors, types
 from pydantic import BaseModel
+from sqlalchemy import update
+from sqlalchemy.exc import OperationalError
 from sqlmodel import select
 
-from database import get_session, Officer, OfficerSession, AdviceRecord
+from database import (
+    get_session,
+    Officer,
+    OfficerSession,
+    AdviceRecord,
+    RecordDeletionRequest,
+    PoliceRecordAudit,
+    PoliceRecordLegalHold,
+)
 from security import verify_password, new_token, hash_token, encrypt_text, decrypt_text
 
 load_dotenv()
@@ -566,9 +578,16 @@ def admin_police_records(admin: bool = Depends(require_police_admin)):
         rows = session.exec(
             select(AdviceRecord).order_by(AdviceRecord.created_at.desc()).limit(200)).all()
         officers = {o.officer_id: o for o in session.exec(select(Officer)).all()}
+        active_holds = {
+            h.record_id: h
+            for h in session.exec(
+                select(PoliceRecordLegalHold).where(PoliceRecordLegalHold.active == True)
+            ).all()
+        }
         result = []
         for r in rows:
             o = officers.get(r.officer_id)
+            hold = active_holds.get(r.record_id)
             result.append({
                 "record_id": r.record_id,
                 "created_at": r.created_at,
@@ -577,5 +596,452 @@ def admin_police_records(admin: bool = Depends(require_police_admin)):
                 "case_ref": r.case_ref,
                 "suggested": r.suggested,
                 "final_sections": r.final_sections,
+                "legal_hold_active": hold is not None,
+                "legal_hold_placed_at": hold.placed_at if hold else None,
             })
         return result
+
+
+# ---------------------------------------------------------------- deletion workflow & legal hold
+VALID_DELETION_STATUSES = {"pending", "approved", "rejected", "completed"}
+_BUSY_DETAIL = "Database is busy processing a concurrent update. Please retry."
+
+
+def _is_busy_or_locked(exc: OperationalError) -> bool:
+    """Recognize SQLite contention without classifying unrelated DB errors as 409."""
+    orig = getattr(exc, "orig", None)
+    code = getattr(orig, "sqlite_errorcode", None)
+    if isinstance(code, int):
+        base_code = code & 0xFF
+        if base_code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            return True
+
+    # Compatibility fallback for SQLite/Python builds that do not expose error codes.
+    message = str(orig or exc).strip().lower()
+    return message in {
+        "database is locked",
+        "database table is locked",
+        "database schema is locked",
+        "database is busy",
+        "database table is busy",
+    }
+
+
+def begin_immediate(session):
+    """Acquire the SQLite write reservation before reading workflow state."""
+    try:
+        session.connection().exec_driver_sql("PRAGMA busy_timeout = 5000")
+        session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+    except OperationalError as exc:
+        session.rollback()
+        if _is_busy_or_locked(exc):
+            raise HTTPException(status_code=409, detail=_BUSY_DETAIL)
+        raise
+
+
+@contextmanager
+def immediate_transaction(session):
+    """One transaction boundary for every deletion/hold mutation.
+
+    The whole route body, including flush/commit, is covered. Any exception rolls
+    back all state and audit changes. SQLite contention is returned as HTTP 409.
+    """
+    try:
+        begin_immediate(session)
+        yield
+        session.commit()
+    except HTTPException:
+        session.rollback()
+        raise
+    except OperationalError as exc:
+        session.rollback()
+        if _is_busy_or_locked(exc):
+            raise HTTPException(status_code=409, detail=_BUSY_DETAIL)
+        raise
+    except Exception:
+        session.rollback()
+        raise
+
+
+def validate_reason(text: str, field_name: str = "Reason"):
+    cleaned = (text or "").strip()
+    if not (10 <= len(cleaned) <= 500):
+        raise HTTPException(
+            status_code=422,
+            detail=f"{field_name} must be between 10 and 500 characters."
+        )
+    return cleaned
+
+
+class OfficerDeletionRequestBody(BaseModel):
+    request_reason: str
+
+
+class AdminReviewRequestBody(BaseModel):
+    approve: bool
+    admin_reason: str
+
+
+class AdminInitiateDeletionBody(BaseModel):
+    admin_reason: str
+
+
+class AdminConfirmDeletionBody(BaseModel):
+    confirm: bool
+    confirmation_reason: str
+
+
+class LegalHoldBody(BaseModel):
+    hold_reason: str
+
+
+class ReleaseLegalHoldBody(BaseModel):
+    release_reason: str
+
+
+@router.post("/api/police/records/{record_id}/request-deletion")
+def request_deletion(record_id: str, request: OfficerDeletionRequestBody, officer_id: str = Depends(require_officer)):
+    reason = validate_reason(request.request_reason, "Request reason")
+    with get_session() as session:
+        with immediate_transaction(session):
+            rec = session.exec(select(AdviceRecord).where(AdviceRecord.record_id == record_id)).first()
+            if not rec:
+                raise HTTPException(status_code=404, detail="Advice record not found.")
+            if rec.officer_id != officer_id:
+                raise HTTPException(status_code=403, detail="You can only request deletion of your own records.")
+
+            hold = session.exec(select(PoliceRecordLegalHold).where(PoliceRecordLegalHold.record_id == record_id)).first()
+            if hold and hold.active:
+                raise HTTPException(status_code=409, detail="Active legal hold prevents deletion requests for this record.")
+
+            active_req = session.exec(
+                select(RecordDeletionRequest).where(
+                    RecordDeletionRequest.record_id == record_id,
+                    RecordDeletionRequest.status.in_(["pending", "approved"])
+                )
+            ).first()
+            if active_req:
+                raise HTTPException(status_code=409, detail="A deletion request for this record is already active.")
+
+            now = time.time()
+            del_req = RecordDeletionRequest(
+                record_id=record_id,
+                officer_id=officer_id,
+                initiated_by="officer",
+                status="pending",
+                request_reason=reason,
+                created_at=now,
+            )
+            session.add(del_req)
+            session.add(PoliceRecordAudit(
+                record_id=record_id,
+                action_type="deletion_requested",
+                reason=reason,
+                actor_role="officer",
+                timestamp=now,
+            ))
+        logger.info(f"Officer requested deletion for record {record_id}")
+        return {
+            "status": "pending",
+            "request_id": del_req.request_id,
+            "record_id": record_id,
+            "initiated_by": "officer",
+            "created_at": del_req.created_at,
+        }
+
+
+@router.post("/api/admin/police/deletion-requests/{request_id}/review")
+def review_deletion_request(request_id: str, request: AdminReviewRequestBody, admin: bool = Depends(require_police_admin)):
+    reason = validate_reason(request.admin_reason, "Admin reason")
+    with get_session() as session:
+        with immediate_transaction(session):
+            del_req = session.exec(select(RecordDeletionRequest).where(RecordDeletionRequest.request_id == request_id)).first()
+            if not del_req:
+                raise HTTPException(status_code=404, detail="Deletion request not found.")
+            if del_req.status != "pending":
+                raise HTTPException(status_code=409, detail=f"Deletion request is already {del_req.status}.")
+
+            rec = session.exec(select(AdviceRecord).where(AdviceRecord.record_id == del_req.record_id)).first()
+            if not rec:
+                raise HTTPException(status_code=404, detail="Target advice record not found.")
+
+            if request.approve:
+                hold = session.exec(select(PoliceRecordLegalHold).where(PoliceRecordLegalHold.record_id == del_req.record_id)).first()
+                if hold and hold.active:
+                    raise HTTPException(status_code=409, detail="Active legal hold prevents approval of deletion request.")
+
+            target_status = "approved" if request.approve else "rejected"
+            now = time.time()
+            stmt = (
+                update(RecordDeletionRequest)
+                .where(
+                    RecordDeletionRequest.request_id == request_id,
+                    RecordDeletionRequest.status == "pending"
+                )
+                .values(status=target_status, admin_reason=reason, decided_at=now)
+            )
+            result = session.exec(stmt)
+            if result.rowcount != 1:
+                raise HTTPException(status_code=409, detail="Deletion request was already decided or modified.")
+
+            action = "deletion_request_approved" if request.approve else "deletion_request_rejected"
+            session.add(PoliceRecordAudit(
+                record_id=del_req.record_id,
+                action_type=action,
+                reason=reason,
+                actor_role="police_admin",
+                timestamp=now,
+            ))
+        logger.info(f"Police Admin reviewed deletion request {request_id}: {target_status}")
+        return {
+            "request_id": request_id,
+            "record_id": del_req.record_id,
+            "status": target_status,
+            "decided_at": now,
+        }
+
+
+@router.post("/api/admin/police/records/{record_id}/initiate-deletion")
+def initiate_admin_deletion(record_id: str, request: AdminInitiateDeletionBody, admin: bool = Depends(require_police_admin)):
+    reason = validate_reason(request.admin_reason, "Admin reason")
+    with get_session() as session:
+        with immediate_transaction(session):
+            rec = session.exec(select(AdviceRecord).where(AdviceRecord.record_id == record_id)).first()
+            if not rec:
+                raise HTTPException(status_code=404, detail="Advice record not found.")
+
+            hold = session.exec(select(PoliceRecordLegalHold).where(PoliceRecordLegalHold.record_id == record_id)).first()
+            if hold and hold.active:
+                raise HTTPException(status_code=409, detail="Active legal hold prevents deletion initiation for this record.")
+
+            active_req = session.exec(
+                select(RecordDeletionRequest).where(
+                    RecordDeletionRequest.record_id == record_id,
+                    RecordDeletionRequest.status.in_(["pending", "approved"])
+                )
+            ).first()
+            if active_req:
+                raise HTTPException(status_code=409, detail="A deletion request for this record is already active.")
+
+            now = time.time()
+            del_req = RecordDeletionRequest(
+                record_id=record_id,
+                officer_id=rec.officer_id,
+                initiated_by="police_admin",
+                status="approved",
+                admin_reason=reason,
+                created_at=now,
+                decided_at=now,
+            )
+            session.add(del_req)
+            session.add(PoliceRecordAudit(
+                record_id=record_id,
+                action_type="direct_deletion_initiated",
+                reason=reason,
+                actor_role="police_admin",
+                timestamp=now,
+            ))
+        logger.info(f"Police Admin initiated direct deletion for record {record_id}")
+        return {
+            "status": "approved",
+            "request_id": del_req.request_id,
+            "record_id": record_id,
+            "initiated_by": "police_admin",
+            "decided_at": now,
+        }
+
+
+@router.post("/api/admin/police/deletion-requests/{request_id}/confirm-deletion")
+def confirm_deletion(request_id: str, request: AdminConfirmDeletionBody, admin: bool = Depends(require_police_admin)):
+    if not request.confirm:
+        raise HTTPException(status_code=422, detail="Tick confirmation: confirm must be true.")
+    reason = validate_reason(request.confirmation_reason, "Confirmation reason")
+    with get_session() as session:
+        with immediate_transaction(session):
+            del_req = session.exec(select(RecordDeletionRequest).where(RecordDeletionRequest.request_id == request_id)).first()
+            if not del_req:
+                raise HTTPException(status_code=404, detail="Deletion request not found.")
+
+            # Preserve this order: repeated confirmation must return 409, not 404.
+            if del_req.status != "approved":
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Deletion request is not in approved status (current status: {del_req.status})."
+                )
+
+            hold = session.exec(select(PoliceRecordLegalHold).where(PoliceRecordLegalHold.record_id == del_req.record_id)).first()
+            if hold and hold.active:
+                raise HTTPException(status_code=409, detail="Active legal hold prevents deletion of this record.")
+
+            rec = session.exec(select(AdviceRecord).where(AdviceRecord.record_id == del_req.record_id)).first()
+            if not rec:
+                raise HTTPException(status_code=404, detail="Advice record not found.")
+
+            now = time.time()
+            stmt = (
+                update(RecordDeletionRequest)
+                .where(
+                    RecordDeletionRequest.request_id == request_id,
+                    RecordDeletionRequest.status == "approved"
+                )
+                .values(status="completed", completed_at=now)
+            )
+            result = session.exec(stmt)
+            if result.rowcount != 1:
+                raise HTTPException(status_code=409, detail="Deletion request is no longer approved or has already been completed.")
+
+            session.delete(rec)
+            session.add(PoliceRecordAudit(
+                record_id=del_req.record_id,
+                action_type="record_deleted",
+                reason=reason,
+                actor_role="police_admin",
+                timestamp=now,
+            ))
+        logger.info(f"Police Admin confirmed deletion for record {del_req.record_id} via request {request_id}")
+        return {
+            "status": "completed",
+            "request_id": request_id,
+            "record_id": del_req.record_id,
+            "completed_at": now,
+            "message": "Record permanently deleted and audit logged."
+        }
+
+
+@router.post("/api/admin/police/records/{record_id}/legal-hold")
+def place_legal_hold(record_id: str, request: LegalHoldBody, admin: bool = Depends(require_police_admin)):
+    reason = validate_reason(request.hold_reason, "Hold reason")
+    with get_session() as session:
+        with immediate_transaction(session):
+            rec = session.exec(select(AdviceRecord).where(AdviceRecord.record_id == record_id)).first()
+            if not rec:
+                raise HTTPException(status_code=404, detail="Advice record not found.")
+
+            now = time.time()
+            hold = session.exec(select(PoliceRecordLegalHold).where(PoliceRecordLegalHold.record_id == record_id)).first()
+            if hold and hold.active:
+                raise HTTPException(status_code=409, detail="Record is already under an active legal hold.")
+            elif hold:
+                hold.active = True
+                hold.hold_reason = reason
+                hold.placed_at = now
+                hold.released_at = None
+                hold.release_reason = None
+                session.add(hold)
+            else:
+                hold = PoliceRecordLegalHold(
+                    record_id=record_id,
+                    active=True,
+                    hold_reason=reason,
+                    placed_at=now,
+                )
+                session.add(hold)
+
+            session.add(PoliceRecordAudit(
+                record_id=record_id,
+                action_type="legal_hold_placed",
+                reason=reason,
+                actor_role="police_admin",
+                timestamp=now,
+            ))
+        logger.info(f"Legal hold placed on record {record_id}")
+        return {
+            "record_id": record_id,
+            "active": True,
+            "hold_reason": reason,
+            "placed_at": now,
+        }
+
+
+@router.post("/api/admin/police/records/{record_id}/release-legal-hold")
+def release_legal_hold(record_id: str, request: ReleaseLegalHoldBody, admin: bool = Depends(require_police_admin)):
+    reason = validate_reason(request.release_reason, "Release reason")
+    with get_session() as session:
+        with immediate_transaction(session):
+            hold = session.exec(select(PoliceRecordLegalHold).where(PoliceRecordLegalHold.record_id == record_id)).first()
+            if not hold or not hold.active:
+                raise HTTPException(status_code=409, detail="No active legal hold on this record to release.")
+
+            now = time.time()
+            hold.active = False
+            hold.released_at = now
+            hold.release_reason = reason
+            session.add(hold)
+
+            session.add(PoliceRecordAudit(
+                record_id=record_id,
+                action_type="legal_hold_released",
+                reason=reason,
+                actor_role="police_admin",
+                timestamp=now,
+            ))
+        logger.info(f"Legal hold released for record {record_id}")
+        return {
+            "record_id": record_id,
+            "active": False,
+            "released_at": now,
+            "release_reason": reason,
+        }
+
+
+@router.get("/api/admin/police/deletion-requests")
+def list_deletion_requests(status: str = None, admin: bool = Depends(require_police_admin)):
+    if status is not None and status not in VALID_DELETION_STATUSES:
+        raise HTTPException(status_code=422, detail="Invalid status filter.")
+    with get_session() as session:
+        query = select(RecordDeletionRequest)
+        if status is not None:
+            query = query.where(RecordDeletionRequest.status == status)
+        query = query.order_by(RecordDeletionRequest.created_at.desc(), RecordDeletionRequest.id.desc())
+        rows = session.exec(query).all()
+        return [{
+            "request_id": r.request_id,
+            "record_id": r.record_id,
+            "officer_id": r.officer_id,
+            "initiated_by": r.initiated_by,
+            "status": r.status,
+            "request_reason": r.request_reason,
+            "admin_reason": r.admin_reason,
+            "created_at": r.created_at,
+            "decided_at": r.decided_at,
+            "completed_at": r.completed_at,
+        } for r in rows]
+
+
+@router.get("/api/admin/police/records/{record_id}/audits")
+def get_record_audits(record_id: str, admin: bool = Depends(require_police_admin)):
+    with get_session() as session:
+        rows = session.exec(
+            select(PoliceRecordAudit)
+            .where(PoliceRecordAudit.record_id == record_id)
+            .order_by(PoliceRecordAudit.timestamp.asc(), PoliceRecordAudit.id.asc())
+        ).all()
+        return [{
+            "record_id": r.record_id,
+            "action_type": r.action_type,
+            "reason": r.reason,
+            "actor_role": r.actor_role,
+            "timestamp": r.timestamp,
+        } for r in rows]
+
+
+@router.get("/api/admin/police/audits")
+def list_all_audits(limit: int = 100, offset: int = 0, admin: bool = Depends(require_police_admin)):
+    if not 1 <= limit <= 500:
+        raise HTTPException(status_code=422, detail="limit must be between 1 and 500.")
+    if not 0 <= offset <= 1_000_000:
+        raise HTTPException(status_code=422, detail="offset must be between 0 and 1000000.")
+    with get_session() as session:
+        rows = session.exec(
+            select(PoliceRecordAudit)
+            .order_by(PoliceRecordAudit.timestamp.desc(), PoliceRecordAudit.id.desc())
+            .offset(offset)
+            .limit(limit)
+        ).all()
+        return [{
+            "record_id": r.record_id,
+            "action_type": r.action_type,
+            "reason": r.reason,
+            "actor_role": r.actor_role,
+            "timestamp": r.timestamp,
+        } for r in rows]

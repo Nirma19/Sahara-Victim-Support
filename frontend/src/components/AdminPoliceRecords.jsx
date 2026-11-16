@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Eye, EyeOff, Loader2, AlertTriangle, LockKeyhole, Download, RefreshCw } from 'lucide-react';
 
 // Admin view of police advisor records. It shows who, when and which sections,
@@ -170,8 +170,942 @@ function Stat({ label, value }) {
   );
 }
 
+
+function DeletionRequests({ adminKey, onLock }) {
+  const [requests, setRequests] = useState([]);
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [reasons, setReasons] = useState({});
+  const [loading, setLoading] = useState(false);
+  const [busyId, setBusyId] = useState(null);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+
+  const loadRequests = async (signal) => {
+    setLoading(true);
+    setError('');
+    try {
+      const query = statusFilter === 'all'
+        ? ''
+        : `?status=${encodeURIComponent(statusFilter)}`;
+      const res = await fetch(`/api/admin/police/deletion-requests${query}`, {
+        headers: { 'X-Admin-Key': adminKey },
+        signal,
+      });
+
+      let data = null;
+      try { data = await res.json(); } catch { data = null; }
+
+      if (res.status === 401) {
+        onLock();
+        return;
+      }
+      if (!res.ok) {
+        throw new Error(data?.detail || 'Could not load deletion requests.');
+      }
+      if (!Array.isArray(data)) {
+        throw new Error('Unexpected response while loading deletion requests.');
+      }
+      setRequests(data);
+    } catch (err) {
+      if (err.name !== 'AbortError') {
+        setError(err.message || 'Could not reach the server.');
+      }
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    const controller = new AbortController();
+    loadRequests(controller.signal);
+    return () => controller.abort();
+  }, [adminKey, statusFilter]);
+
+  const review = async (request, approve) => {
+    const reason = (reasons[request.request_id] || '').trim();
+
+    if (reason.length < 10 || reason.length > 500) {
+      setError('Admin reason must contain 10–500 characters after trimming.');
+      setSuccess('');
+      return;
+    }
+
+    setBusyId(request.request_id);
+    setError('');
+    setSuccess('');
+
+    try {
+      const res = await fetch(
+        `/api/admin/police/deletion-requests/${encodeURIComponent(request.request_id)}/review`,
+        {
+          method: 'POST',
+          headers: {
+            'X-Admin-Key': adminKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ approve, admin_reason: reason }),
+        }
+      );
+
+      let data = null;
+      try { data = await res.json(); } catch { data = null; }
+
+      if (res.status === 401) {
+        onLock();
+        return;
+      }
+      if (!res.ok) {
+        throw new Error(data?.detail || 'The request could not be reviewed.');
+      }
+
+      setSuccess(
+        `Request ${approve ? 'approved' : 'rejected'} successfully. No record was deleted.`
+      );
+      setReasons((current) => {
+        const next = { ...current };
+        delete next[request.request_id];
+        return next;
+      });
+      await loadRequests();
+    } catch (err) {
+      setError(err.message || 'Could not reach the server.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+      <div className="glass-card" style={{
+        padding: '1rem 1.25rem',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: '1rem',
+        flexWrap: 'wrap',
+      }}>
+        <div>
+          <div style={{ fontWeight: 800, color: 'var(--text-primary)', fontSize: '1.05rem' }}>
+            Deletion Requests
+          </div>
+          <div style={{ color: 'var(--text-secondary)', fontSize: '0.8rem', marginTop: 3 }}>
+            Reviewing a request does not permanently delete its record.
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => loadRequests()}
+          disabled={loading || busyId !== null}
+          className="btn-secondary"
+          style={{ padding: '0.4rem 0.9rem', fontSize: '0.82rem' }}
+        >
+          <RefreshCw size={14} /> {loading ? 'Loading...' : 'Refresh requests'}
+        </button>
+      </div>
+
+      <label style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', color: 'var(--text-secondary)', fontSize: '0.84rem' }}>
+        Filter by status
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          disabled={busyId !== null}
+          style={inputStyle}
+        >
+          <option value="all">All statuses</option>
+          <option value="pending">Pending</option>
+          <option value="approved">Approved</option>
+          <option value="rejected">Rejected</option>
+          <option value="completed">Completed</option>
+        </select>
+      </label>
+
+      {error && (
+        <div style={errorBoxStyle}>
+          <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+          {error}
+        </div>
+      )}
+
+      {success && (
+        <div style={{
+          padding: '0.7rem 0.85rem',
+          borderRadius: 8,
+          background: 'rgba(34,197,94,0.08)',
+          border: '1px solid rgba(34,197,94,0.25)',
+          color: '#4ade80',
+          fontSize: '0.84rem',
+        }}>
+          {success}
+        </div>
+      )}
+
+      {loading && requests.length === 0 ? (
+        <div className="glass-card" style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+          Loading deletion requests...
+        </div>
+      ) : requests.length === 0 ? (
+        <div className="glass-card" style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.9rem' }}>
+          No deletion requests found for this filter.
+        </div>
+      ) : (
+        requests.map((request) => {
+          const pending = request.status === 'pending';
+          const actionBusy = busyId === request.request_id;
+
+          return (
+            <div key={request.request_id} className="glass-card" style={{
+              padding: '1rem 1.1rem',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.75rem',
+            }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap' }}>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ color: 'var(--text-primary)', fontWeight: 750, fontSize: '0.9rem', overflowWrap: 'anywhere' }}>
+                    Record: {request.record_id}
+                  </div>
+                  <div style={{ color: 'var(--text-muted)', fontSize: '0.76rem', marginTop: 3, overflowWrap: 'anywhere' }}>
+                    Request ID: {request.request_id}
+                  </div>
+                </div>
+                <span style={{
+                  alignSelf: 'flex-start',
+                  padding: '0.25rem 0.55rem',
+                  borderRadius: 6,
+                  fontSize: '0.75rem',
+                  fontWeight: 750,
+                  color: request.status === 'pending' ? '#f59e0b' : 'var(--text-primary)',
+                  background: 'var(--bg-input)',
+                  textTransform: 'uppercase',
+                }}>
+                  {request.status}
+                </span>
+              </div>
+
+              <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', color: 'var(--text-secondary)', fontSize: '0.8rem' }}>
+                <span>Officer ID: {request.officer_id || '-'}</span>
+                <span>Initiated by: {request.initiated_by || '-'}</span>
+                <span>Created: {formatWhen(request.created_at)}</span>
+              </div>
+
+              <div style={{ fontSize: '0.84rem', color: 'var(--text-primary)', lineHeight: 1.5 }}>
+                <strong>Officer's request reason:</strong>
+                <div style={{ color: 'var(--text-secondary)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                  {request.request_reason || 'No officer request reason recorded.'}
+                </div>
+              </div>
+
+              {request.admin_reason && (
+                <div style={{ fontSize: '0.84rem', color: 'var(--text-primary)', lineHeight: 1.5 }}>
+                  <strong>Admin decision reason:</strong>
+                  <div style={{ color: 'var(--text-secondary)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                    {request.admin_reason}
+                  </div>
+                </div>
+              )}
+
+              {request.decided_at && (
+                <div style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>
+                  Decided: {formatWhen(request.decided_at)}
+                </div>
+              )}
+
+              {request.completed_at && (
+                <div style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>
+                  Completed: {formatWhen(request.completed_at)}
+                </div>
+              )}
+
+              {pending && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                  <label style={{ color: 'var(--text-secondary)', fontSize: '0.82rem' }}>
+                    Police Admin decision reason (required, 10–500 characters)
+                    <textarea
+                      rows={3}
+                      minLength={10}
+                      maxLength={500}
+                      value={reasons[request.request_id] || ''}
+                      onChange={(e) => setReasons((current) => ({
+                        ...current,
+                        [request.request_id]: e.target.value,
+                      }))}
+                      placeholder="Enter the reason for approving or rejecting this request..."
+                      style={{ ...inputStyle, display: 'block', marginTop: 6, resize: 'vertical' }}
+                      disabled={busyId !== null}
+                    />
+                  </label>
+                  <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      disabled={busyId !== null}
+                      onClick={() => review(request, true)}
+                      style={{ padding: '0.55rem 0.9rem' }}
+                    >
+                      {actionBusy ? 'Processing...' : 'Approve request'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      disabled={busyId !== null}
+                      onClick={() => review(request, false)}
+                      style={{ padding: '0.55rem 0.9rem' }}
+                    >
+                      Reject request
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })
+      )}
+    </div>
+  );
+}
+
+
+function DirectDeletion({ adminKey, records, onLock, onRefresh }) {
+  const [recordId, setRecordId] = useState('');
+  const [adminReason, setAdminReason] = useState('');
+  const [confirmationReasons, setConfirmationReasons] = useState({});
+  const [approvedRequests, setApprovedRequests] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+
+  const loadApprovedRequests = async (signal) => {
+    setLoading(true);
+    setError('');
+
+    try {
+      const res = await fetch(
+        '/api/admin/police/deletion-requests?status=approved',
+        {
+          headers: { 'X-Admin-Key': adminKey },
+          signal,
+        }
+      );
+
+      let data = null;
+      try { data = await res.json(); } catch { data = null; }
+
+      if (res.status === 401) {
+        onLock();
+        return;
+      }
+      if (!res.ok || !Array.isArray(data)) {
+        throw new Error(data?.detail || 'Could not load approved deletion requests.');
+      }
+
+      setApprovedRequests(data.filter((request) => request.status === 'approved'));
+    } catch (err) {
+      if (err.name !== 'AbortError') {
+        setError(err.message || 'Could not reach the server.');
+      }
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    const controller = new AbortController();
+    loadApprovedRequests(controller.signal);
+    return () => controller.abort();
+  }, [adminKey]);
+
+  const initiate = async () => {
+    const reason = adminReason.trim();
+
+    if (!recordId) {
+      setError('Select a record first.');
+      return;
+    }
+    if (reason.length < 10 || reason.length > 500) {
+      setError('Admin reason must contain 10–500 characters after trimming.');
+      return;
+    }
+
+    setBusy('initiate');
+    setError('');
+    setSuccess('');
+
+    try {
+      const res = await fetch(
+        `/api/admin/police/records/${encodeURIComponent(recordId)}/initiate-deletion`,
+        {
+          method: 'POST',
+          headers: {
+            'X-Admin-Key': adminKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ admin_reason: reason }),
+        }
+      );
+
+      let data = null;
+      try { data = await res.json(); } catch { data = null; }
+
+      if (res.status === 401) {
+        onLock();
+        return;
+      }
+      if (!res.ok) {
+        throw new Error(data?.detail || 'Could not initiate deletion.');
+      }
+
+      setAdminReason('');
+      setSuccess(
+        `Deletion initiated for record ${data.record_id || recordId}. The record has NOT been deleted. A separate confirmation is required.`
+      );
+      await loadApprovedRequests();
+    } catch (err) {
+      setError(err.message || 'Could not reach the server.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const confirmDeletion = async (request) => {
+    const reason = (confirmationReasons[request.request_id] || '').trim();
+
+    if (reason.length < 10 || reason.length > 500) {
+      setError('Confirmation reason must contain 10–500 characters after trimming.');
+      setSuccess('');
+      return;
+    }
+
+    setBusy(request.request_id);
+    setError('');
+    setSuccess('');
+
+    try {
+      const res = await fetch(
+        `/api/admin/police/deletion-requests/${encodeURIComponent(request.request_id)}/confirm-deletion`,
+        {
+          method: 'POST',
+          headers: {
+            'X-Admin-Key': adminKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            confirm: true,
+            confirmation_reason: reason,
+          }),
+        }
+      );
+
+      let data = null;
+      try { data = await res.json(); } catch { data = null; }
+
+      if (res.status === 401) {
+        onLock();
+        return;
+      }
+      if (!res.ok) {
+        throw new Error(data?.detail || 'Permanent deletion could not be confirmed.');
+      }
+
+      setConfirmationReasons((current) => {
+        const next = { ...current };
+        delete next[request.request_id];
+        return next;
+      });
+      setSuccess(`Record ${request.record_id} was permanently deleted.`);
+      await loadApprovedRequests();
+      await onRefresh();
+    } catch (err) {
+      setError(err.message || 'Could not reach the server.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const selectableRecords = records.filter((record) => !record.legal_hold_active);
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+      <div className="glass-card" style={{ padding: '1rem 1.25rem' }}>
+        <div style={{ fontWeight: 800, color: 'var(--text-primary)', fontSize: '1.05rem' }}>
+          Direct Deletion
+        </div>
+        <div style={{ color: 'var(--text-secondary)', fontSize: '0.82rem', marginTop: 4, lineHeight: 1.5 }}>
+          Initiation does not delete a record. Permanent deletion requires a separate confirmation and a second reason.
+        </div>
+      </div>
+
+      {error && (
+        <div style={errorBoxStyle}>
+          <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+          {error}
+        </div>
+      )}
+
+      {success && (
+        <div style={{
+          padding: '0.7rem 0.85rem',
+          borderRadius: 8,
+          background: 'rgba(34,197,94,0.08)',
+          border: '1px solid rgba(34,197,94,0.25)',
+          color: '#4ade80',
+          fontSize: '0.84rem',
+          lineHeight: 1.5,
+        }}>
+          {success}
+        </div>
+      )}
+
+      <div className="glass-card" style={{ padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
+        <div style={{ fontWeight: 750, color: 'var(--text-primary)' }}>
+          Step 1 — Initiate deletion
+        </div>
+
+        <label style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', color: 'var(--text-secondary)', fontSize: '0.84rem' }}>
+          Select record
+          <select
+            value={recordId}
+            onChange={(e) => setRecordId(e.target.value)}
+            style={inputStyle}
+          >
+            <option value="">Choose a record...</option>
+            {records.map((record) => (
+              <option key={record.record_id} value={record.record_id}>
+                {record.record_id} — {record.officer || 'Unknown officer'}
+                {record.legal_hold_active ? ' (ACTIVE LEGAL HOLD)' : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        {recordId && records.find((record) => record.record_id === recordId)?.legal_hold_active && (
+          <div style={errorBoxStyle}>
+            <AlertTriangle size={15} />
+            This record has an active legal hold and cannot be selected for deletion.
+          </div>
+        )}
+
+        <label style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', color: 'var(--text-secondary)', fontSize: '0.84rem' }}>
+          Police Admin initiation reason (10–500 characters)
+          <textarea
+            value={adminReason}
+            onChange={(e) => setAdminReason(e.target.value)}
+            rows={3}
+            maxLength={500}
+            placeholder="Explain why deletion is being initiated..."
+            style={{ ...inputStyle, resize: 'vertical' }}
+          />
+        </label>
+
+        <button
+          type="button"
+          onClick={initiate}
+          disabled={
+            busy !== '' ||
+            !recordId ||
+            adminReason.trim().length < 10 ||
+            adminReason.trim().length > 500 ||
+            !selectableRecords.some((record) => record.record_id === recordId)
+          }
+          className="btn-primary"
+          style={{ alignSelf: 'flex-start', padding: '0.55rem 0.95rem' }}
+        >
+          {busy === 'initiate' ? 'Initiating...' : 'Initiate deletion'}
+        </button>
+      </div>
+
+      <div className="glass-card" style={{ padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap' }}>
+          <div style={{ fontWeight: 750, color: 'var(--text-primary)' }}>
+            Step 2 — Separate confirmation
+          </div>
+          <button
+            type="button"
+            onClick={() => loadApprovedRequests()}
+            disabled={loading || busy !== ''}
+            className="btn-secondary"
+            style={{ padding: '0.4rem 0.8rem', fontSize: '0.82rem' }}
+          >
+            <RefreshCw size={14} /> {loading ? 'Loading...' : 'Refresh approved requests'}
+          </button>
+        </div>
+
+        <div style={{ color: 'var(--text-secondary)', fontSize: '0.82rem', lineHeight: 1.5 }}>
+          Only approved requests appear here. Check the record and its reasons before entering a separate confirmation reason.
+        </div>
+
+        {loading && approvedRequests.length === 0 ? (
+          <div style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>Loading approved requests...</div>
+        ) : approvedRequests.length === 0 ? (
+          <div style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>There are no approved deletion requests awaiting confirmation.</div>
+        ) : (
+          approvedRequests.map((request) => (
+            <div key={request.request_id} style={{
+              border: '1px solid var(--border-subtle)',
+              borderRadius: 9,
+              padding: '0.9rem',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.65rem',
+            }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap' }}>
+                <div style={{ color: 'var(--text-primary)', fontWeight: 750 }}>
+                  Record: {request.record_id}
+                </div>
+                <div style={{ color: '#f59e0b', fontWeight: 750, fontSize: '0.78rem' }}>
+                  APPROVED — AWAITING CONFIRMATION
+                </div>
+              </div>
+
+              <div style={{ color: 'var(--text-secondary)', fontSize: '0.8rem', lineHeight: 1.6, overflowWrap: 'anywhere' }}>
+                <div>Request ID: {request.request_id}</div>
+                <div>Initiated by: {request.initiated_by || 'officer'}</div>
+                {request.officer_id && <div>Officer ID: {request.officer_id}</div>}
+                <div>Approved: {formatWhen(request.decided_at)}</div>
+                {request.request_reason && <div>Officer request reason: {request.request_reason}</div>}
+                {request.admin_reason && <div>Police Admin reason: {request.admin_reason}</div>}
+              </div>
+
+              <label style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', color: 'var(--text-secondary)', fontSize: '0.84rem' }}>
+                Separate confirmation reason (10–500 characters)
+                <textarea
+                  value={confirmationReasons[request.request_id] || ''}
+                  onChange={(e) => setConfirmationReasons((current) => ({
+                    ...current,
+                    [request.request_id]: e.target.value,
+                  }))}
+                  rows={3}
+                  maxLength={500}
+                  placeholder="Explain why permanent deletion is now being confirmed..."
+                  style={{ ...inputStyle, resize: 'vertical' }}
+                />
+              </label>
+
+              <button
+                type="button"
+                onClick={() => confirmDeletion(request)}
+                disabled={
+                  busy !== '' ||
+                  (confirmationReasons[request.request_id] || '').trim().length < 10 ||
+                  (confirmationReasons[request.request_id] || '').trim().length > 500
+                }
+                className="btn-primary"
+                style={{ alignSelf: 'flex-start', padding: '0.55rem 0.95rem', background: '#b91c1c' }}
+              >
+                {busy === request.request_id ? 'Confirming...' : 'Permanently delete record'}
+              </button>
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
+
+function LegalHolds({ adminKey, records, onLock, onRefresh }) {
+  const [reasons, setReasons] = useState({});
+  const [busyId, setBusyId] = useState('');
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const anyBusy = Boolean(busyId);
+
+  const updateHold = async (record, release) => {
+    const reason = (reasons[record.record_id] || '').trim();
+    if (reason.length < 10 || reason.length > 500) {
+      setError('Reason must contain between 10 and 500 characters.');
+      setSuccess('');
+      return;
+    }
+
+    setBusyId(record.record_id);
+    setError('');
+    setSuccess('');
+
+    try {
+      const endpoint = release
+        ? `/api/admin/police/records/${encodeURIComponent(record.record_id)}/release-legal-hold`
+        : `/api/admin/police/records/${encodeURIComponent(record.record_id)}/legal-hold`;
+
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'X-Admin-Key': adminKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(
+          release ? { release_reason: reason } : { hold_reason: reason }
+        ),
+      });
+
+      let data = null;
+      try { data = await res.json(); } catch { data = null; }
+
+      if (res.status === 401) {
+        onLock();
+        return;
+      }
+      if (!res.ok) {
+        throw new Error(data?.detail || 'The legal hold action failed.');
+      }
+
+      setReasons((current) => {
+        const next = { ...current };
+        delete next[record.record_id];
+        return next;
+      });
+      setSuccess(
+        release
+          ? `Legal hold released for record ${record.record_id}.`
+          : `Legal hold placed on record ${record.record_id}.`
+      );
+      await onRefresh();
+    } catch (err) {
+      setError(err.message || 'Could not reach the server.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+      <div className="glass-card" style={{ padding: '1rem 1.25rem' }}>
+        <div style={{ fontWeight: 800, color: 'var(--text-primary)' }}>Legal holds</div>
+        <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: 4 }}>
+          A record under an active legal hold cannot be deleted. Every placement and release requires a reason and is audit logged.
+        </div>
+      </div>
+
+      {error && (
+        <div style={errorBoxStyle}>
+          <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+          {error}
+        </div>
+      )}
+      {success && (
+        <div className="glass-card" role="status" style={{ padding: '0.75rem 1rem', color: 'var(--text-primary)', fontSize: '0.84rem' }}>
+          {success}
+        </div>
+      )}
+
+      {records.length === 0 ? (
+        <div className="glass-card" style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+          No records available.
+        </div>
+      ) : records.map((record) => {
+        const active = Boolean(record.legal_hold_active);
+
+        return (
+          <div key={record.record_id} className="glass-card" style={{ padding: '1rem', display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap' }}>
+              <div>
+                <div style={{ fontWeight: 750, color: 'var(--text-primary)' }}>
+                  Record {record.record_id}
+                </div>
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: 3 }}>
+                  {record.officer || 'Unknown officer'} · {record.case_ref || 'No case reference'}
+                </div>
+              </div>
+              <div style={{ fontWeight: 750, fontSize: '0.8rem', color: active ? '#f59e0b' : 'var(--text-muted)' }}>
+                {active ? 'ACTIVE LEGAL HOLD' : 'NO ACTIVE HOLD'}
+              </div>
+            </div>
+
+            {active && record.legal_hold_placed_at && (
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                Placed: {formatWhen(record.legal_hold_placed_at)}
+              </div>
+            )}
+
+            <textarea
+              value={reasons[record.record_id] || ''}
+              onChange={(e) => setReasons((current) => ({
+                ...current,
+                [record.record_id]: e.target.value,
+              }))}
+              placeholder={active ? 'Reason for releasing this legal hold (10–500 characters)' : 'Reason for placing this legal hold (10–500 characters)'}
+              rows={2}
+              maxLength={500}
+              style={{ ...inputStyle, resize: 'vertical', minHeight: 66 }}
+              disabled={anyBusy}
+            />
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                {(reasons[record.record_id] || '').length}/500 characters
+              </span>
+              <button
+                type="button"
+                onClick={() => updateHold(record, active)}
+                disabled={anyBusy || (reasons[record.record_id] || '').trim().length < 10}
+                className="btn-primary"
+                style={{
+                  padding: '0.5rem 0.85rem',
+                  background: active ? '#b45309' : undefined,
+                }}
+              >
+                {busyId === record.record_id ? 'Saving...' : active ? 'Release legal hold' : 'Place legal hold'}
+              </button>
+            </div>
+          </div>
+        );
+      })}
+
+      <button type="button" onClick={onRefresh} disabled={anyBusy} className="btn-secondary" style={{ alignSelf: 'flex-start', padding: '0.5rem 0.85rem' }}>
+        <RefreshCw size={14} /> Refresh records
+      </button>
+    </div>
+  );
+}
+
+function AuditHistory({ adminKey, onLock }) {
+  const [audits, setAudits] = useState([]);
+  const [offset, setOffset] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [reload, setReload] = useState(0);
+  const limit = 100;
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    const load = async () => {
+      setLoading(true);
+      setError('');
+      try {
+        const res = await fetch(
+          `/api/admin/police/audits?limit=${limit}&offset=${offset}`,
+          {
+            headers: { 'X-Admin-Key': adminKey },
+            signal: controller.signal,
+          }
+        );
+
+        let data = null;
+        try { data = await res.json(); } catch { data = null; }
+
+        if (res.status === 401) {
+          onLock();
+          return;
+        }
+        if (!res.ok || !Array.isArray(data)) {
+          throw new Error(data?.detail || 'Could not load audit history.');
+        }
+        setAudits(data);
+      } catch (err) {
+        if (err.name !== 'AbortError') {
+          setError(err.message || 'Could not reach the server.');
+        }
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    };
+
+    load();
+    return () => controller.abort();
+  }, [adminKey, offset, reload]);
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+      <div className="glass-card" style={{ padding: '1rem 1.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+        <div>
+          <div style={{ fontWeight: 800, color: 'var(--text-primary)' }}>Police audit history</div>
+          <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: 3 }}>
+            Metadata-only history. Newest entries appear first.
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setReload((value) => value + 1)}
+          disabled={loading}
+          className="btn-secondary"
+          style={{ padding: '0.45rem 0.8rem' }}
+        >
+          <RefreshCw size={14} /> Refresh
+        </button>
+      </div>
+
+      {error && (
+        <div style={errorBoxStyle}>
+          <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+          {error}
+        </div>
+      )}
+
+      {loading ? (
+        <div className="glass-card" style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+          Loading audit history...
+        </div>
+      ) : audits.length === 0 ? (
+        <div className="glass-card" style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+          No audit entries on this page.
+        </div>
+      ) : (
+        <div className="glass-card" style={{ padding: 0, overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
+            <thead>
+              <tr style={{ textAlign: 'left', color: 'var(--text-muted)' }}>
+                {['When', 'Record ID', 'Action', 'Reason', 'Actor'].map((heading) => (
+                  <th key={heading} style={{ padding: '0.7rem 0.8rem', borderBottom: '1px solid var(--border-subtle)', whiteSpace: 'nowrap' }}>
+                    {heading}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {audits.map((entry, index) => (
+                <tr key={`${entry.record_id}-${entry.timestamp}-${entry.action_type}-${index}`} style={{ color: 'var(--text-primary)' }}>
+                  <td style={{ padding: '0.65rem 0.8rem', borderBottom: '1px solid var(--border-subtle)', whiteSpace: 'nowrap' }}>
+                    {formatWhen(entry.timestamp)}
+                  </td>
+                  <td style={{ padding: '0.65rem 0.8rem', borderBottom: '1px solid var(--border-subtle)' }}>
+                    {entry.record_id}
+                  </td>
+                  <td style={{ padding: '0.65rem 0.8rem', borderBottom: '1px solid var(--border-subtle)' }}>
+                    {entry.action_type}
+                  </td>
+                  <td style={{ padding: '0.65rem 0.8rem', borderBottom: '1px solid var(--border-subtle)', minWidth: 220, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                    {entry.reason || '-'}
+                  </td>
+                  <td style={{ padding: '0.65rem 0.8rem', borderBottom: '1px solid var(--border-subtle)', whiteSpace: 'nowrap' }}>
+                    {entry.actor_role}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+        <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+          Showing {audits.length ? offset + 1 : 0}–{offset + audits.length}
+        </span>
+        <button
+          type="button"
+          onClick={() => setOffset((value) => Math.max(0, value - limit))}
+          disabled={loading || offset === 0}
+          className="btn-secondary"
+          style={{ padding: '0.45rem 0.8rem' }}
+        >
+          Previous
+        </button>
+        <button
+          type="button"
+          onClick={() => setOffset((value) => value + limit)}
+          disabled={loading || audits.length < limit}
+          className="btn-secondary"
+          style={{ padding: '0.45rem 0.8rem' }}
+        >
+          Next
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function Records({ adminKey, initial, onLock }) {
   const [records, setRecords] = useState(initial);
+  const [activeTab, setActiveTab] = useState('records');
   const [filter, setFilter] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -208,12 +1142,12 @@ function Records({ adminKey, initial, onLock }) {
   });
 
   const downloadCsv = () => {
-    const header = ['record_id', 'created_at', 'officer', 'station', 'case_ref', 'suggested', 'final_sections', 'match'];
+    const header = ['record_id', 'created_at', 'officer', 'station', 'case_ref', 'legal_hold_active', 'suggested', 'final_sections', 'match'];
     const lines = [header.map(csvCell).join(',')];
     shown.forEach((r) => {
       lines.push([
         r.record_id, r.created_at ? new Date(r.created_at * 1000).toISOString() : '',
-        r.officer, r.station, r.case_ref, r.suggested, r.final_sections, MATCH_LABEL[r.match],
+        r.officer, r.station, r.case_ref, r.legal_hold_active ? 'active' : 'inactive', r.suggested, r.final_sections, MATCH_LABEL[r.match],
       ].map(csvCell).join(','));
     });
     const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
@@ -256,6 +1190,31 @@ function Records({ adminKey, initial, onLock }) {
         </div>
       )}
 
+      <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+        {[
+          ['records', 'Records'],
+          ['requests', 'Deletion Requests'],
+          ['direct', 'Direct Deletion'],
+          ['holds', 'Legal Holds'],
+          ['audits', 'Audit History'],
+        ].map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setActiveTab(id)}
+            disabled={false}
+            aria-current={activeTab === id ? 'page' : undefined}
+            title={label}
+            className={activeTab === id ? 'btn-primary' : 'btn-secondary'}
+            style={{ padding: '0.5rem 0.85rem', fontSize: '0.82rem', opacity: 1 }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {activeTab === 'records' && (
+        <>
       <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
         <Stat label="Records" value={rows.length} />
         <Stat label="With AI suggestions" value={withAi} />
@@ -282,7 +1241,7 @@ function Records({ adminKey, initial, onLock }) {
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.84rem' }}>
             <thead>
               <tr style={{ textAlign: 'left', color: 'var(--text-muted)' }}>
-                {['#', 'When', 'Officer', 'Station', 'Case ref', 'Suggested', 'Chosen', 'Match'].map((h) => (
+                {['#', 'When', 'Officer', 'Station', 'Case ref', 'Legal hold', 'Suggested', 'Chosen', 'Match'].map((h) => (
                   <th key={h} style={{ padding: '0.7rem 0.8rem', borderBottom: '1px solid var(--border-subtle)', whiteSpace: 'nowrap' }}>{h}</th>
                 ))}
               </tr>
@@ -295,6 +1254,7 @@ function Records({ adminKey, initial, onLock }) {
                   <td style={{ padding: '0.65rem 0.8rem', borderBottom: '1px solid var(--border-subtle)' }}>{r.officer}</td>
                   <td style={{ padding: '0.65rem 0.8rem', borderBottom: '1px solid var(--border-subtle)' }}>{r.station || '-'}</td>
                   <td style={{ padding: '0.65rem 0.8rem', borderBottom: '1px solid var(--border-subtle)' }}>{r.case_ref || '-'}</td>
+                  <td style={{ padding: '0.65rem 0.8rem', borderBottom: '1px solid var(--border-subtle)', color: r.legal_hold_active ? '#f59e0b' : 'var(--text-muted)', fontWeight: r.legal_hold_active ? 700 : 400 }}>{r.legal_hold_active ? 'ACTIVE' : 'None'}</td>
                   <td style={{ padding: '0.65rem 0.8rem', borderBottom: '1px solid var(--border-subtle)' }}>{sectionText(r.suggested)}</td>
                   <td style={{ padding: '0.65rem 0.8rem', borderBottom: '1px solid var(--border-subtle)' }}>{sectionText(r.final_sections)}</td>
                   <td style={{ padding: '0.65rem 0.8rem', borderBottom: '1px solid var(--border-subtle)' }}>{MATCH_LABEL[r.match]}</td>
@@ -310,6 +1270,34 @@ function Records({ adminKey, initial, onLock }) {
         was used as given, not whether either was legally right. Only a lawyer can judge that.
       </div>
       <a href="/admin" style={{ color: 'var(--accent-primary)', fontSize: '0.86rem' }}>Back to the admin dashboard</a>
+        </>
+      )}
+
+      {activeTab === 'requests' && (
+        <DeletionRequests adminKey={adminKey} onLock={onLock} />
+      )}
+
+      {activeTab === 'direct' && (
+        <DirectDeletion
+          adminKey={adminKey}
+          records={records}
+          onLock={onLock}
+          onRefresh={refresh}
+        />
+      )}
+
+      {activeTab === 'holds' && (
+        <LegalHolds
+          adminKey={adminKey}
+          records={records}
+          onLock={onLock}
+          onRefresh={refresh}
+        />
+      )}
+
+      {activeTab === 'audits' && (
+        <AuditHistory adminKey={adminKey} onLock={onLock} />
+      )}
     </div>
   );
 }

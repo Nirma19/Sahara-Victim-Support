@@ -1,3 +1,5 @@
+import time
+import uuid
 from typing import Optional
 from datetime import datetime, timezone
 from sqlmodel import SQLModel, Field, create_engine, Session
@@ -95,6 +97,36 @@ class AdviceRecord(SQLModel, table=True):
     suggested: str = ""
     final_sections: str = ""
     officer_note_enc: str = ""
+
+class RecordDeletionRequest(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    request_id: str = Field(default_factory=lambda: str(uuid.uuid4()), unique=True, index=True)
+    record_id: str = Field(index=True)
+    officer_id: Optional[str] = Field(default=None, index=True)
+    initiated_by: str = Field(default="officer", index=True)
+    status: str = Field(default="pending", index=True)
+    request_reason: Optional[str] = Field(default=None)
+    admin_reason: Optional[str] = Field(default=None)
+    created_at: float = Field(default_factory=time.time)
+    decided_at: Optional[float] = Field(default=None)
+    completed_at: Optional[float] = Field(default=None)
+
+class PoliceRecordAudit(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    record_id: str = Field(index=True)
+    action_type: str = Field(index=True)
+    reason: Optional[str] = Field(default=None)
+    actor_role: str = Field(index=True)
+    timestamp: float = Field(default_factory=time.time, index=True)
+
+class PoliceRecordLegalHold(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    record_id: str = Field(unique=True, index=True)
+    active: bool = Field(default=True, index=True)
+    hold_reason: str = Field(default="")
+    placed_at: float = Field(default_factory=time.time)
+    released_at: Optional[float] = Field(default=None)
+    release_reason: Optional[str] = Field(default=None)
 
 DATABASE_PATH = Path(__file__).resolve().with_name("sahara.db")
 DATABASE_URL = URL.create("sqlite", database=str(DATABASE_PATH))
