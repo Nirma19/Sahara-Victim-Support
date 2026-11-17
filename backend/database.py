@@ -21,6 +21,10 @@ class Helper(SQLModel, table=True):
     city: Optional[str] = None
     state: Optional[str] = None
     apply_ip: Optional[str] = None
+    last_login_ip: Optional[str] = None
+    last_login_at: Optional[float] = None
+    last_chat_ip: Optional[str] = None
+    last_chat_at: Optional[float] = None
 
 class FlaggedMessage(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
@@ -136,8 +140,34 @@ engine = create_engine(
     connect_args={"check_same_thread": False},
 )
 
+def migrate_helper_activity_columns(target_engine):
+    """Safely add helper activity columns to an existing SQLite database."""
+    new_columns = {
+        "last_login_ip": "VARCHAR",
+        "last_login_at": "FLOAT",
+        "last_chat_ip": "VARCHAR",
+        "last_chat_at": "FLOAT",
+    }
+
+    with target_engine.begin() as connection:
+        existing = {
+            row[1]
+            for row in connection.exec_driver_sql("PRAGMA table_info('helper')")
+        }
+        if not existing:
+            raise RuntimeError("Helper table does not exist; refusing migration.")
+
+        for column, column_type in new_columns.items():
+            if column not in existing:
+                connection.exec_driver_sql(
+                    f"ALTER TABLE helper ADD COLUMN {column} {column_type}"
+                )
+
+
 def init_db():
     SQLModel.metadata.create_all(engine)
+    migrate_helper_activity_columns(engine)
+
 
 def get_session():
     return Session(engine)

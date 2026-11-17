@@ -440,7 +440,7 @@ def authenticate_helper(username, password):
         return helper.helper_id, helper.status
 
 @app.post("/api/helper/login")
-def helper_login(request: HelperLoginRequest):
+def helper_login(request: HelperLoginRequest, http_request: Request):
     helper_id, status = authenticate_helper(request.username, request.password)
     if status != "verified":
         raise HTTPException(status_code=403, detail=f"Your application is not approved yet (status: {status}).")
@@ -450,6 +450,11 @@ def helper_login(request: HelperLoginRequest):
             session.delete(old)
         token = new_token()
         session.add(HelperSession(token_hash=hash_token(token), helper_id=helper_id, expires_at=now + SESSION_SECONDS))
+        helper = session.exec(select(Helper).where(Helper.helper_id == helper_id)).first()
+        if helper:
+            helper.last_login_ip = http_request.client.host if http_request.client else None
+            helper.last_login_at = now
+            session.add(helper)
         session.commit()
     return {"token": token, "expires_in": SESSION_SECONDS}
 
@@ -792,7 +797,7 @@ def helper_get_conversation(conversation_id: str, after_id: int = 0,
 
 @app.post("/api/helper/conversations/{conversation_id}/send")
 def helper_send(conversation_id: str, request: HelperSendRequest,
-                background_tasks: BackgroundTasks,
+                background_tasks: BackgroundTasks, http_request: Request,
                 helper_id: str = Depends(require_helper)):
     text = clean_message(request.message)
     with get_session() as session:
@@ -809,6 +814,14 @@ def helper_send(conversation_id: str, request: HelperSendRequest,
         convo.status = "active"
         convo.last_activity = now
         session.add(convo)
+
+        # Record only the helper's own successfully saved message activity.
+        helper = session.exec(select(Helper).where(Helper.helper_id == helper_id)).first()
+        if helper:
+            helper.last_chat_ip = http_request.client.host if http_request.client else None
+            helper.last_chat_at = now
+            session.add(helper)
+
         if flags:
             session.add(FlaggedMessage(
                 helper_id=helper_id, session_id=conversation_id, message=text,

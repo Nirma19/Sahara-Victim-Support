@@ -739,6 +739,10 @@ function AllHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsChanged,
               <th>State</th>
               <th>Status</th>
               <th>Application IP</th>
+              <th>Last Login IP</th>
+              <th>Last Login</th>
+              <th>Last Chat IP</th>
+              <th>Last Chat</th>
               {filter === 'rejected' || filter === 'all' ? <th className="col-actions">Action</th> : null}
             </tr>
           </thead>
@@ -764,6 +768,10 @@ function AllHelpers({ adminKey, onUnauthorized, onSelectHelper, onCountsChanged,
                 <td>{h.state || '—'}</td>
                 <td>{renderStatusBadge(h.status)}</td>
                 <td className="cell-mono">{h.apply_ip || '—'}</td>
+                <td className="cell-mono">{h.last_login_ip || '—'}</td>
+                <td>{h.last_login_at != null ? new Date(h.last_login_at * 1000).toLocaleString() : 'Never'}</td>
+                <td className="cell-mono">{h.last_chat_ip || '—'}</td>
+                <td>{h.last_chat_at != null ? new Date(h.last_chat_at * 1000).toLocaleString() : 'Never chatted'}</td>
                 {(filter === 'rejected' || filter === 'all') && (
                   <td>
                     {isRevoked && (
