@@ -19,12 +19,19 @@ export default function ChatScreen({ sessionId }) {
   const [imagePreview, setImagePreview] = useState(null);
   const [audioSaveBlob, setAudioSaveBlob] = useState(null); // held only for the optional "save" action
   const [urgentAlert, setUrgentAlert] = useState(null);
+  const [isPaused, setIsPaused] = useState(false);
+  const [recoveryProgress, setRecoveryProgress] = useState(0);
 
   const mediaRecorderRef = useRef(null);
-  const audioChunksRef = useRef([]);
   const timerRef = useRef(null);
+  const streamRef = useRef(null);
+  const mountedRef = useRef(false);
+  const isPausedRef = useRef(isPaused);
+  const chatStatusVersionRef = useRef(0);
+  const recordingRequestRef = useRef(false);
   const messagesEndRef = useRef(null);
   const fileInputRef = useRef(null);
+  const imagePreviewUrlsRef = useRef(new Set());
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -34,12 +41,81 @@ export default function ChatScreen({ sessionId }) {
     scrollToBottom();
   }, [messages, loading]);
 
+  useEffect(() => {
+    if (!sessionId) return;
+    let cancelled = false;
+    const requestVersion = chatStatusVersionRef.current;
+    fetch(`/api/chat-status?session_id=${encodeURIComponent(sessionId)}`)
+      .then((response) => response.ok ? response.json() : null)
+      .then((data) => {
+        if (!cancelled && requestVersion === chatStatusVersionRef.current && data) {
+          setIsPaused(Boolean(data.paused));
+          setRecoveryProgress(data.recovery_progress || 0);
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [sessionId]);
+
+  // Own microphone resources for the lifetime of this screen.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+
+      const recorder = mediaRecorderRef.current;
+      if (recorder) {
+        recorder.onstop = null;
+        recorder.onerror = null;
+        if (recorder.state !== 'inactive') {
+          try {
+            recorder.stop();
+          } catch (_) {}
+        }
+      }
+      mediaRecorderRef.current = null;
+
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+
+      imagePreviewUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+      imagePreviewUrlsRef.current.clear();
+    };
+  }, []);
+
+  // A pause that arrives while permission is pending or recording is active
+  // must prevent the recording from being sent.
+  useEffect(() => {
+    isPausedRef.current = isPaused;
+    if (!isPaused) return;
+
+    clearInterval(timerRef.current);
+    timerRef.current = null;
+
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      try {
+        recorder.stop();
+      } catch (_) {}
+    } else {
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+
+    if (mountedRef.current) setIsRecording(false);
+  }, [isPaused]);
+
   // Handle Image Selection
   const handleImageChange = (e) => {
+    if (isPaused) return;
     const file = e.target.files[0];
     if (file) {
+      const previewUrl = URL.createObjectURL(file);
+      imagePreviewUrlsRef.current.add(previewUrl);
       setImageFile(file);
-      setImagePreview(URL.createObjectURL(file));
+      setImagePreview(previewUrl);
     }
   };
 
@@ -66,47 +142,103 @@ export default function ChatScreen({ sessionId }) {
 
   // Handle Audio Recording
   const startRecording = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      mediaRecorderRef.current = new MediaRecorder(stream);
-      audioChunksRef.current = [];
+    if (isPaused || isPausedRef.current || recordingRequestRef.current) return;
 
-      mediaRecorderRef.current.ondataavailable = (event) => {
-        if (event.data.size > 0) {
-          audioChunksRef.current.push(event.data);
+    recordingRequestRef.current = true;
+    let stream = null;
+    let recorder = null;
+
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+
+      // Permission may have been granted after this screen unmounted or paused.
+      if (!mountedRef.current || isPausedRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+
+      const chunks = [];
+      recorder = new MediaRecorder(stream);
+      streamRef.current = stream;
+      mediaRecorderRef.current = recorder;
+
+      const releaseRecorder = () => {
+        if (mediaRecorderRef.current === recorder) {
+          clearInterval(timerRef.current);
+          timerRef.current = null;
+          mediaRecorderRef.current = null;
+          if (mountedRef.current) setIsRecording(false);
+        }
+        stream.getTracks().forEach((track) => track.stop());
+        if (streamRef.current === stream) streamRef.current = null;
+      };
+
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) {
+          chunks.push(event.data);
         }
       };
 
-      mediaRecorderRef.current.onstop = async () => {
-        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
-        // Hold blob in state so user can optionally save it before/after sending
-        setAudioSaveBlob(audioBlob);
-        await sendAudioMessage(audioBlob);
-        stream.getTracks().forEach(track => track.stop());
+      recorder.onerror = () => {
+        recorder.onstop = null;
+        releaseRecorder();
+        if (mountedRef.current && !isPausedRef.current) {
+          alert('Audio recording failed. Please try again.');
+        }
       };
 
-      mediaRecorderRef.current.start();
+      recorder.onstop = async () => {
+        const audioBlob = new Blob(chunks, { type: 'audio/webm' });
+        const shouldSend = mountedRef.current && !isPausedRef.current;
+
+        // Release the microphone before any network request.
+        releaseRecorder();
+
+        if (shouldSend) {
+          // Hold blob so the user can optionally save it before/after sending.
+          setAudioSaveBlob(audioBlob);
+          await sendAudioMessage(audioBlob);
+        }
+      };
+
+      recorder.start();
       setIsRecording(true);
       setRecordingTime(0);
       timerRef.current = setInterval(() => {
-        setRecordingTime((prev) => prev + 1);
+        if (mountedRef.current) {
+          setRecordingTime((prev) => prev + 1);
+        }
       }, 1000);
     } catch (err) {
-      alert('Microphone access was denied or not supported by browser.');
+      if (recorder) {
+        recorder.onstop = null;
+        recorder.onerror = null;
+        if (mediaRecorderRef.current === recorder) mediaRecorderRef.current = null;
+      }
+      stream?.getTracks().forEach((track) => track.stop());
+      if (streamRef.current === stream) streamRef.current = null;
+      if (mountedRef.current && !isPausedRef.current) {
+        alert('Microphone access was denied or not supported by browser.');
+      }
+    } finally {
+      recordingRequestRef.current = false;
     }
   };
 
   const stopRecording = () => {
-    if (mediaRecorderRef.current && isRecording) {
-      mediaRecorderRef.current.stop();
-      setIsRecording(false);
-      clearInterval(timerRef.current);
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.stop();
+      if (mountedRef.current) setIsRecording(false);
     }
+    clearInterval(timerRef.current);
+    timerRef.current = null;
   };
 
   // Send Text or Image Chat
   const handleSend = async (customText = null) => {
     const textToSend = customText || inputMessage;
+    if (isPaused && (!textToSend.trim() || imageFile)) return;
     if (!textToSend.trim() && !imageFile) return;
 
     const userMsgId = Date.now().toString();
@@ -121,6 +253,7 @@ export default function ChatScreen({ sessionId }) {
     setInputMessage('');
     const currentImage = imageFile;
     removeImage();
+    chatStatusVersionRef.current += 1;
     setLoading(true);
 
     try {
@@ -137,6 +270,9 @@ export default function ChatScreen({ sessionId }) {
           body: formData,
         });
         resData = await response.json();
+        if (!response.ok) {
+          resData = { error: resData.detail || 'Image upload failed.' };
+        }
       } else {
         // Build conversation history
         const convHistory = messages
@@ -154,6 +290,17 @@ export default function ChatScreen({ sessionId }) {
           }),
         });
         resData = await response.json();
+        if (!response.ok) {
+          resData = { error: resData.detail || 'Message could not be sent.' };
+        }
+      }
+
+      if (resData.type === 'paused') {
+        setIsPaused(true);
+        setRecoveryProgress(resData.recovery_progress || 0);
+      } else if (resData.type === 'recovered') {
+        setIsPaused(false);
+        setRecoveryProgress(0);
       }
 
       if (resData.urgent || resData.emergency_banner) {
@@ -187,6 +334,8 @@ export default function ChatScreen({ sessionId }) {
 
   // Send Audio File
   const sendAudioMessage = async (audioBlob) => {
+    if (!mountedRef.current || isPausedRef.current) return;
+    chatStatusVersionRef.current += 1;
     setLoading(true);
     const audioMsgId = Date.now().toString();
     setMessages((prev) => [
@@ -203,7 +352,19 @@ export default function ChatScreen({ sessionId }) {
         method: 'POST',
         body: formData,
       });
-      const resData = await response.json();
+      let resData = await response.json();
+      if (!mountedRef.current) return;
+      if (!response.ok) {
+        resData = { error: resData.detail || 'Audio upload failed.' };
+      }
+
+      if (resData.type === 'paused') {
+        setIsPaused(true);
+        setRecoveryProgress(resData.recovery_progress || 0);
+      } else if (resData.type === 'recovered') {
+        setIsPaused(false);
+        setRecoveryProgress(0);
+      }
 
       if (resData.urgent || resData.emergency_banner) {
         setUrgentAlert(resData.emergency_banner || "High-risk crisis detected.");
@@ -221,12 +382,13 @@ export default function ChatScreen({ sessionId }) {
         }
       ]);
     } catch (err) {
+      if (!mountedRef.current) return;
       setMessages((prev) => [
         ...prev,
         { id: Date.now().toString(), sender: 'ai', text: 'Failed to transcribe audio recording.' }
       ]);
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
   };
 
@@ -287,6 +449,21 @@ export default function ChatScreen({ sessionId }) {
         >
           <AlertTriangle size={24} style={{ flexShrink: 0 }} />
           <div>{urgentAlert}</div>
+        </div>
+      )}
+
+      {isPaused && (
+        <div role="status" style={{
+          background: 'rgba(245, 158, 11, 0.12)',
+          border: '1px solid rgba(245, 158, 11, 0.4)',
+          color: 'var(--text-secondary)',
+          padding: '0.8rem 1rem',
+          borderRadius: '10px',
+          marginBottom: '0.75rem',
+          fontSize: '0.88rem',
+        }}>
+          <strong>Conversation paused.</strong> Send five consecutive genuine text messages to restore access.
+          <div style={{ marginTop: '0.35rem' }}>Recovery progress: {recoveryProgress} of 5. Image and audio are disabled during recovery.</div>
         </div>
       )}
 
@@ -480,8 +657,9 @@ export default function ChatScreen({ sessionId }) {
           style={{ display: 'none' }} 
         />
 
-        <button 
-          onClick={() => fileInputRef.current?.click()} 
+        <button
+          disabled={isPaused}
+          onClick={() => fileInputRef.current?.click()}
           style={{ background: 'transparent', border: 'none', color: imageFile ? 'var(--accent-primary)' : 'var(--text-muted)', cursor: 'pointer' }}
           title="Attach image evidence"
         >
@@ -491,6 +669,7 @@ export default function ChatScreen({ sessionId }) {
         {/* Audio Mic Button */}
         <button
           onClick={isRecording ? stopRecording : startRecording}
+          disabled={isPaused}
           style={{
             background: isRecording ? 'var(--accent-sos)' : 'transparent',
             border: 'none',
@@ -536,7 +715,7 @@ export default function ChatScreen({ sessionId }) {
 
         <button
           onClick={() => handleSend()}
-          disabled={loading || (!inputMessage.trim() && !imageFile)}
+          disabled={loading || (!inputMessage.trim() && !imageFile) || (isPaused && !!imageFile)}
           className="btn-primary"
           style={{ borderRadius: '24px', padding: '0.65rem 1.1rem' }}
         >

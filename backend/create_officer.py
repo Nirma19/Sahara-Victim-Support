@@ -35,11 +35,15 @@ else:
         sys.exit("Passwords do not match.")
 
 with get_session() as session:
-    if session.exec(select(Officer).where(Officer.username == username)).first():
+    existing = session.exec(select(Officer).where(Officer.username == username)).first()
+    if existing:
         print(f"The username {username} already exists. Nothing changed.")
+        print(f"Existing Officer ID: {existing.officer_id}")
         sys.exit()
+
+    officer_id = uuid.uuid4().hex
     session.add(Officer(
-        officer_id=uuid.uuid4().hex,
+        officer_id=officer_id,
         username=username,
         password_hash=hash_password(password),
         name=name or username,
@@ -48,7 +52,8 @@ with get_session() as session:
     ))
     session.commit()
 
+print("Officer account created.")
+print(f"Officer ID: {officer_id}")
 if "--demo" in sys.argv:
-    print("Demo officer created.  Username: demo_officer   Password: ***REMOVED***")
-else:
-    print(f"Officer account created for {username}.")
+    print("Demo password: ***REMOVED***")
+print("Give the Officer ID to the assigned officer. Keep the password private.")

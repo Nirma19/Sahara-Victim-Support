@@ -206,7 +206,7 @@ export default function HelperApplicationScreen() {
     if (!/\d/.test(trimmed)) {
       return 'Credential number must include at least one digit.';
     }
-    if (!/^[A-Za-z0-9 /.,-]+$/.test(trimmed)) {
+    if (!/^[A-Za-z0-9 /.-]+$/.test(trimmed)) {
       return 'Only letters, digits, spaces, and / - . , are allowed.';
     }
     return '';

@@ -84,6 +84,7 @@ class Officer(SQLModel, table=True):
     station: str = ""
     officer_rank: str = ""
     active: bool = True
+    approval_status: str = "approved"
 
 class OfficerSession(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
@@ -164,9 +165,29 @@ def migrate_helper_activity_columns(target_engine):
                 )
 
 
+
+
+def migrate_officer_approval_column(target_engine):
+    """Add approval status without changing the status of existing officers."""
+    with target_engine.begin() as connection:
+        existing = {
+            row[1]
+            for row in connection.exec_driver_sql("PRAGMA table_info('officer')")
+        }
+        if not existing:
+            raise RuntimeError("Officer table does not exist; refusing migration.")
+
+        if "approval_status" not in existing:
+            connection.exec_driver_sql(
+                "ALTER TABLE officer ADD COLUMN "
+                "approval_status VARCHAR NOT NULL DEFAULT 'approved'"
+            )
+
+
 def init_db():
     SQLModel.metadata.create_all(engine)
     migrate_helper_activity_columns(engine)
+    migrate_officer_approval_column(engine)
 
 
 def get_session():

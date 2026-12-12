@@ -5,18 +5,20 @@ import json
 import logging
 import re
 import secrets
+import threading
 from datetime import datetime, timedelta, timezone
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Header, Depends, Request, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 from google import genai
 from google.genai import errors, types
 from retrieval import retrieve
 from risk_classifier import check_risk
 from draft_intent import wants_draft
-from misuse_guard import handle_intent
+from misuse_guard import handle_intent, is_session_paused, get_recovery_progress
 from database import init_db, get_session, Helper, HelperAccount, HelperSession, FlaggedMessage, Feedback, Conversation, Message
 from security import hash_password, verify_password, new_token, hash_token, encrypt_text, decrypt_text
 from police import router as police_router
@@ -44,6 +46,11 @@ CORS_ORIGINS = [
     ).split(",")
     if origin.strip()
 ]
+
+if "*" in CORS_ORIGINS:
+    raise RuntimeError(
+        "Invalid CORS configuration: wildcard origins are not allowed."
+    )
 
 app.add_middleware(
     CORSMiddleware,
@@ -198,7 +205,11 @@ def call_gemini_simple(contents_list):
                 model="gemini-flash-latest",
                 contents=contents_list,
             )
-            return response.text.strip()
+            response_text = response.text if response is not None else None
+            if not isinstance(response_text, str) or not response_text.strip():
+                logger.warning("Gemini returned an empty or missing text response")
+                return None
+            return response_text.strip()
         except (errors.ServerError, errors.ClientError) as e:
             logger.warning(
                 "Gemini call failed (attempt %s; error type: %s)",
@@ -259,7 +270,19 @@ Latest message:
 """
 
 def check_claim(claim_text):
-    top_chunks = retrieve(claim_text)
+    try:
+        top_chunks = retrieve(claim_text)
+    except Exception as exc:
+        logger.warning(
+            "Knowledge retrieval failed during claim verification (%s)",
+            type(exc).__name__,
+        )
+        return {
+            "verdict": "check_failed",
+            "explanation": "Reference material is temporarily unavailable. This claim could not be verified. Please retry before relying on it.",
+            "sources": [],
+        }
+
     context = "\n\n".join(f"[Source: {c['source']}]\n{c['text']}" for c in top_chunks)
     prompt = f"""You are fact-checking a legal/procedural claim against reference
 material. Choose exactly one verdict:
@@ -295,14 +318,27 @@ def grounded_reply(query_text, history="", session_id=""):
     is_risk, _ = check_risk(query_text)
     is_draft = wants_draft(query_text)
 
-    if is_draft:
-        top_chunks = retrieve(f"complaint filing requirements format {history} {query_text}")
-        context = "\n\n".join(f"[Source: {c['source']}]\n{c['text']}" for c in top_chunks)
-        prompt = build_prompt(DRAFT_RULES, context, query_text, history)
-    else:
-        top_chunks = retrieve(query_text)
-        context = "\n\n".join(f"[Source: {c['source']}]\n{c['text']}" for c in top_chunks)
-        prompt = build_prompt(ANSWER_RULES, context, query_text, history)
+    try:
+        if is_draft:
+            top_chunks = retrieve(f"complaint filing requirements format {history} {query_text}")
+            context = "\n\n".join(f"[Source: {c['source']}]\n{c['text']}" for c in top_chunks)
+            prompt = build_prompt(DRAFT_RULES, context, query_text, history)
+        else:
+            top_chunks = retrieve(query_text)
+            context = "\n\n".join(f"[Source: {c['source']}]\n{c['text']}" for c in top_chunks)
+            prompt = build_prompt(ANSWER_RULES, context, query_text, history)
+    except Exception as exc:
+        logger.warning(
+            "Knowledge retrieval failed during chat response (%s)",
+            type(exc).__name__,
+        )
+        error_result = {
+            "error": "The AI service is temporarily unavailable while retrieving reference material. Please try again shortly."
+        }
+        if is_risk:
+            error_result["urgent"] = True
+            error_result["emergency_banner"] = build_banner(query_text)
+        return error_result
 
     raw = call_gemini_structured(prompt, RESPONSE_SCHEMA)
     if raw is None:
@@ -314,33 +350,71 @@ def grounded_reply(query_text, history="", session_id=""):
 
     parsed = parse_json(raw, {"intent": "genuine", "reply": raw or ""})
     intent = parsed.get("intent", "genuine")
+    was_paused = is_session_paused(session_id)
     action, guard_message = handle_intent(session_id, intent)
 
+    if action == "recovering":
+        return {
+            "reply": guard_message,
+            "type": "paused",
+            "session_id": session_id,
+            "recovery_progress": get_recovery_progress(session_id),
+        }
     if action == "redirect":
         return {"reply": guard_message, "type": "redirect", "session_id": session_id}
     if action == "warn":
         return {"reply": guard_message, "type": "warning", "session_id": session_id}
     if action == "pause":
-        return {"reply": guard_message, "type": "paused", "session_id": session_id,
-                "emergency_banner": build_banner(query_text)}
+        return {
+            "reply": guard_message,
+            "type": "paused",
+            "session_id": session_id,
+            "recovery_progress": get_recovery_progress(session_id),
+            "emergency_banner": build_banner(query_text),
+        }
 
-    result = {"reply": parsed.get("reply", ""), "type": "draft" if is_draft else "answer",
-              "sources": [c["source"] for c in top_chunks], "session_id": session_id}
+    result = {
+        "reply": parsed.get("reply", ""),
+        "type": "recovered" if was_paused else ("draft" if is_draft else "answer"),
+        "sources": [c["source"] for c in top_chunks],
+        "session_id": session_id,
+    }
     if is_risk:
         result["urgent"] = True
         result["emergency_banner"] = build_banner(query_text)
     return result
+
+def paused_chat_response(session_id):
+    return {
+        "reply": "This conversation is paused. Send five consecutive genuine text messages to recover access.",
+        "type": "paused",
+        "session_id": session_id,
+        "recovery_progress": get_recovery_progress(session_id),
+    }
+
+@app.get("/api/chat-status")
+def chat_status(session_id: str):
+    return {
+        "paused": is_session_paused(session_id),
+        "recovery_progress": get_recovery_progress(session_id),
+    }
 
 @app.get("/ping")
 def ping():
     return {"status": "ok"}
 
 @app.post("/api/chat")
-def chat(request: ChatRequest):
+def chat(http_request: Request, request: ChatRequest):
+    client_ip = http_request.client.host if http_request.client else "unknown"
+    if rate_limited("ai-chat:" + client_ip, 10, 60):
+        raise HTTPException(status_code=429, detail="Please wait before sending another AI chat request.")
     return grounded_reply(request.message, request.conversation_history, request.session_id)
 
 @app.post("/api/verify-claim")
-def verify_claim(request: ClaimRequest):
+def verify_claim(http_request: Request, request: ClaimRequest):
+    client_ip = http_request.client.host if http_request.client else "unknown"
+    if rate_limited("ai-verify:" + client_ip, 10, 60):
+        raise HTTPException(status_code=429, detail="Please wait before requesting another claim verification.")
     return check_claim(request.claim)
 
 ALLOWED_CREDENTIAL_TYPES = (
@@ -417,7 +491,14 @@ def apply_as_helper(request: HelperApplicationRequest, http_request: Request):
             username=request.username.strip().lower(),
             password_hash=hash_password(request.password),
             terms_accepted_at=time.time()))
-        session.commit()
+        try:
+            session.commit()
+        except IntegrityError:
+            session.rollback()
+            raise HTTPException(
+                status_code=409,
+                detail="That username is taken. Please choose another.",
+            )
     logger.info(f"New helper application: {helper_id} ({request.specialty})")
     return {"helper_id": helper_id, "status": "pending"}
 
@@ -506,15 +587,63 @@ MAX_MESSAGE_CHARS = 1000
 MAX_VICTIM_MESSAGES_WHILE_PENDING = 3
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 RATE_EVENTS = {}  # kept in memory only, never saved
+_RATE_LOCK = threading.Lock()
+_RATE_CLEANUP_INTERVAL_SECONDS = 300
+_RATE_EVENT_RETENTION_SECONDS = 24 * 60 * 60
+_last_rate_cleanup = 0.0
+
+
+def _cleanup_rate_events(now):
+    """Periodically remove old timestamps and inactive keys."""
+    global _last_rate_cleanup
+
+    if now - _last_rate_cleanup < _RATE_CLEANUP_INTERVAL_SECONDS:
+        return
+
+    cutoff = now - _RATE_EVENT_RETENTION_SECONDS
+
+    for key, events in list(RATE_EVENTS.items()):
+        recent = [timestamp for timestamp in events if timestamp > cutoff]
+        if recent:
+            RATE_EVENTS[key] = recent
+        else:
+            RATE_EVENTS.pop(key, None)
+
+    _last_rate_cleanup = now
+
 
 def rate_limited(key, limit, window_seconds, record=True):
     now = time.time()
-    events = [t for t in RATE_EVENTS.get(key, []) if now - t < window_seconds]
-    blocked = len(events) >= limit
-    if record and not blocked:
-        events.append(now)
-    RATE_EVENTS[key] = events
-    return blocked
+
+    with _RATE_LOCK:
+        _cleanup_rate_events(now)
+
+        events = [
+            timestamp
+            for timestamp in RATE_EVENTS.get(key, [])
+            if now - timestamp < window_seconds
+        ]
+
+        blocked = len(events) >= limit
+
+        if record and not blocked:
+            events.append(now)
+
+        if events:
+            RATE_EVENTS[key] = events
+        else:
+            RATE_EVENTS.pop(key, None)
+
+        return blocked
+
+
+def record_rate_event(key):
+    """Record a successful action using the same thread-safe event store."""
+    now = time.time()
+
+    with _RATE_LOCK:
+        _cleanup_rate_events(now)
+        RATE_EVENTS.setdefault(key, []).append(now)
 
 def new_victim_code():
     raw = "".join(secrets.choice(CODE_ALPHABET) for _ in range(16))
@@ -665,7 +794,7 @@ def start_conversation(request: StartConversationRequest, http_request: Request)
         session.add(Message(conversation_id=conversation_id, sender="victim",
                             body_enc=encrypt_text(text), created_at=now))
         session.commit()
-    RATE_EVENTS.setdefault(ip_key, []).append(time.time())
+    record_rate_event(ip_key)
     result = {"conversation_id": conversation_id, "secret": code, "status": "pending"}
     if urgent:
         result["urgent"] = True
@@ -690,6 +819,8 @@ def open_conversation(request: VictimSecretRequest, http_request: Request):
 def victim_get_messages(conversation_id: str, request: VictimFetchRequest):
     with get_session() as session:
         convo = get_victim_conversation(session, conversation_id, request.secret)
+        if rate_limited("vpoll:" + conversation_id, 60, 60):
+            raise HTTPException(status_code=429, detail="Please wait a moment before refreshing messages again.")
         rows = session.exec(
             select(Message)
             .where(Message.conversation_id == conversation_id, Message.id > request.after_id)
@@ -738,6 +869,8 @@ def victim_send(conversation_id: str, request: VictimSendRequest):
 def victim_delete(conversation_id: str, request: VictimSecretRequest):
     with get_session() as session:
         convo = get_victim_conversation(session, conversation_id, request.secret)
+        if rate_limited("vdelete:" + conversation_id, 5, 60):
+            raise HTTPException(status_code=429, detail="Please wait before deleting this conversation again.")
         for m in session.exec(select(Message).where(Message.conversation_id == conversation_id)).all():
             session.delete(m)
         session.delete(convo)
@@ -750,6 +883,8 @@ def victim_rate(conversation_id: str, request: RateConversationRequest):
         raise HTTPException(status_code=422, detail="Rating must be between 1 and 5.")
     with get_session() as session:
         convo = get_victim_conversation(session, conversation_id, request.secret)
+        if rate_limited("vrate:" + conversation_id, 5, 60):
+            raise HTTPException(status_code=429, detail="Please wait before submitting another rating.")
         if convo.rated:
             raise HTTPException(status_code=409, detail="You have already rated this conversation.")
         replied = session.exec(select(Message).where(
@@ -769,6 +904,8 @@ def victim_report(conversation_id: str, request: ReportRequest):
     # Only the last few messages are copied to the admin review list. Admins cannot open conversations.
     with get_session() as session:
         convo = get_victim_conversation(session, conversation_id, request.secret)
+        if rate_limited("vreport:" + conversation_id, 5, 60):
+            raise HTTPException(status_code=429, detail="Please wait before submitting another report.")
         rows = session.exec(
             select(Message).where(Message.conversation_id == conversation_id)
             .order_by(Message.id.desc()).limit(6)).all()
@@ -782,16 +919,100 @@ def victim_report(conversation_id: str, request: ReportRequest):
 
 # ----- helper side (needs a helper login) -----
 
+class HelperAccountUpdateRequest(BaseModel):
+    current_password: str
+    username: str | None = None
+    new_password: str | None = None
+
+
 @app.get("/api/helper/me")
 def helper_me(helper_id: str = Depends(require_helper)):
     with get_session() as session:
         helper = session.exec(select(Helper).where(Helper.helper_id == helper_id)).first()
-        return {"helper_id": helper.helper_id, "name": helper.name,
-                "specialty": helper.specialty, "languages": helper.languages}
+        account = session.exec(
+            select(HelperAccount).where(HelperAccount.helper_id == helper_id)
+        ).first()
+        return {
+            "helper_id": helper.helper_id,
+            "username": account.username if account else "",
+            "name": helper.name,
+            "specialty": helper.specialty,
+            "languages": helper.languages,
+        }
+
+
+@app.patch("/api/helper/account")
+def update_helper_account(
+    request: HelperAccountUpdateRequest,
+    helper_id: str = Depends(require_helper),
+):
+    if rate_limited("haccount:" + helper_id, 5, 60):
+        raise HTTPException(status_code=429, detail="Please wait before changing account settings again.")
+
+    username = request.username.strip().lower() if request.username is not None else None
+    new_password = request.new_password
+
+    if username is None and new_password is None:
+        raise HTTPException(status_code=422, detail="Provide a new username or password.")
+
+    if username is not None and not re.fullmatch(r"[a-z0-9_.]{4,30}", username):
+        raise HTTPException(
+            status_code=422,
+            detail="Username must be 4–30 characters using letters, numbers, dots or underscores.",
+        )
+
+    if new_password is not None and not 10 <= len(new_password) <= 100:
+        raise HTTPException(status_code=422, detail="New password must be 10–100 characters.")
+
+    with get_session() as session:
+        account = session.exec(
+            select(HelperAccount).where(HelperAccount.helper_id == helper_id)
+        ).first()
+
+        if not account or not verify_password(request.current_password, account.password_hash):
+            raise HTTPException(status_code=401, detail="Current password is incorrect.")
+
+        if username is not None:
+            existing = session.exec(select(HelperAccount.username)).all()
+            if any(
+                item.lower() == username and item.lower() != account.username.lower()
+                for item in existing
+            ):
+                raise HTTPException(status_code=409, detail="That username is already taken.")
+            account.username = username
+
+        password_changed = new_password is not None
+        if password_changed:
+            account.password_hash = hash_password(new_password)
+
+        session.add(account)
+
+        if password_changed:
+            sessions = session.exec(
+                select(HelperSession).where(HelperSession.helper_id == helper_id)
+            ).all()
+            for old_session in sessions:
+                session.delete(old_session)
+
+        try:
+            session.commit()
+        except IntegrityError:
+            session.rollback()
+            raise HTTPException(status_code=409, detail="That username is already taken.")
+
+        updated_username = account.username
+
+    return {
+        "status": "updated",
+        "username": updated_username,
+        "sessions_invalidated": password_changed,
+    }
 
 @app.get("/api/helper/conversations")
 def helper_conversations(helper_id: str = Depends(require_helper)):
     with get_session() as session:
+        if rate_limited("hlist:" + helper_id, 60, 60):
+            raise HTTPException(status_code=429, detail="Please wait before refreshing your conversations again.")
         convos = session.exec(
             select(Conversation).where(Conversation.helper_id == helper_id)
             .order_by(Conversation.last_activity.desc())).all()
@@ -812,6 +1033,8 @@ def helper_get_conversation(conversation_id: str, after_id: int = 0,
                             helper_id: str = Depends(require_helper)):
     with get_session() as session:
         convo = get_helper_conversation(session, conversation_id, helper_id)
+        if rate_limited("hdetail:" + helper_id, 60, 60):
+            raise HTTPException(status_code=429, detail="Please wait before refreshing this conversation again.")
         rows = session.exec(
             select(Message)
             .where(Message.conversation_id == conversation_id, Message.id > after_id)
@@ -860,6 +1083,8 @@ def helper_send(conversation_id: str, request: HelperSendRequest,
 def helper_decline(conversation_id: str, helper_id: str = Depends(require_helper)):
     with get_session() as session:
         convo = get_helper_conversation(session, conversation_id, helper_id)
+        if rate_limited("hdecline:" + helper_id, 10, 60):
+            raise HTTPException(status_code=429, detail="Please wait before trying to decline another conversation.")
         if convo.status != "pending":
             raise HTTPException(status_code=409, detail="Only a pending request can be declined.")
         convo.status = "declined"
@@ -871,6 +1096,8 @@ def helper_decline(conversation_id: str, helper_id: str = Depends(require_helper
 def helper_close(conversation_id: str, helper_id: str = Depends(require_helper)):
     with get_session() as session:
         convo = get_helper_conversation(session, conversation_id, helper_id)
+        if rate_limited("hclose:" + helper_id, 10, 60):
+            raise HTTPException(status_code=429, detail="Please wait before trying to close another conversation.")
         if convo.status != "active":
             raise HTTPException(status_code=409, detail="Only an active conversation can be closed.")
         convo.status = "closed"
@@ -909,7 +1136,10 @@ def helper_rating_summary(session, helper_id):
     return round(avg, 1), len(feedback)
 
 @app.get("/api/helpers")
-def list_verified_helpers():
+def list_verified_helpers(http_request: Request):
+    client_ip = http_request.client.host if http_request.client else "unknown"
+    if rate_limited("hdiscover:" + client_ip, 60, 60):
+        raise HTTPException(status_code=429, detail="Please wait before browsing helpers again.")
     with get_session() as session:
         helpers = session.exec(select(Helper).where(Helper.status == "verified")).all()
         result = []
@@ -925,7 +1155,10 @@ def list_verified_helpers():
         return result
 
 @app.get("/api/helpers/suggest")
-def suggest_helpers(issue: str):
+def suggest_helpers(issue: str, http_request: Request):
+    client_ip = http_request.client.host if http_request.client else "unknown"
+    if rate_limited("hsuggest:" + client_ip, 60, 60):
+        raise HTTPException(status_code=429, detail="Please wait before requesting helper suggestions again.")
     with get_session() as session:
         helpers = session.exec(select(Helper).where(Helper.status == "verified")).all()
         candidates = []
@@ -946,6 +1179,9 @@ def helper_message(request: HelperMessageRequest, auth_helper_id: str = Depends(
         helper = session.exec(select(Helper).where(Helper.helper_id == request.helper_id)).first()
         if not helper or helper.status != "verified":
             raise HTTPException(status_code=403, detail="This helper is not verified. Message blocked.")
+
+        if rate_limited("hmsg:" + auth_helper_id, 10, 60):
+            raise HTTPException(status_code=429, detail="Please wait before sending another helper message.")
 
         check = check_claim(request.message)
         delivered_message = request.message
@@ -1009,9 +1245,24 @@ def get_all_feedback(admin: bool = Depends(require_admin)):
     with get_session() as session:
         return session.exec(select(Feedback)).all()
 
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MiB
+
 @app.post("/api/chat-with-image")
-async def chat_with_image(file: UploadFile = File(...), message: str = Form(""), session_id: str = Form("")):
-    image_bytes = await file.read()
+async def chat_with_image(http_request: Request, file: UploadFile = File(...), message: str = Form(""), session_id: str = Form("")):
+    client_ip = http_request.client.host if http_request.client else "unknown"
+    if rate_limited("ai-image:" + client_ip, 10, 60):
+        raise HTTPException(status_code=429, detail="Please wait before processing another image.")
+    if session_id and is_session_paused(session_id):
+        return paused_chat_response(session_id)
+    if not file.content_type or not file.content_type.lower().startswith("image/"):
+        raise HTTPException(status_code=415, detail="Please upload a supported image file.")
+
+    image_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(image_bytes) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Image size must not exceed 10 MiB.")
+    if not image_bytes:
+        raise HTTPException(status_code=400, detail="The uploaded image is empty.")
+
     description = call_gemini_simple([
         types.Part.from_bytes(data=image_bytes, mime_type=file.content_type),
         "If this image involves a minor in any sexual or exploitative context, "
@@ -1029,8 +1280,22 @@ async def chat_with_image(file: UploadFile = File(...), message: str = Form(""),
     return result
 
 @app.post("/api/chat-with-audio")
-async def chat_with_audio(file: UploadFile = File(...), session_id: str = Form("")):
-    audio_bytes = await file.read()
+async def chat_with_audio(http_request: Request, file: UploadFile = File(...), session_id: str = Form("")):
+    client_ip = http_request.client.host if http_request.client else "unknown"
+    if rate_limited("ai-audio:" + client_ip, 10, 60):
+        raise HTTPException(status_code=429, detail="Please wait before processing another audio file.")
+    if session_id and is_session_paused(session_id):
+        return paused_chat_response(session_id)
+    audio_type = (file.content_type or "").split(";")[0].strip().lower()
+    if audio_type != "audio/webm":
+        raise HTTPException(status_code=415, detail="Please upload a WebM audio recording.")
+
+    audio_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(audio_bytes) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Audio size must not exceed 10 MiB.")
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="The uploaded audio is empty.")
+
     transcript = call_gemini_simple([
         types.Part.from_bytes(data=audio_bytes, mime_type=file.content_type),
         "Transcribe this audio exactly, with no extra commentary."

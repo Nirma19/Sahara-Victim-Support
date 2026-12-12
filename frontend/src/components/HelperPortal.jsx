@@ -490,6 +490,117 @@ function HelperThread({ token, conversationId, onAuthLost, onChanged, onBack }) 
   );
 }
 
+
+function HelperAccountSettings({ token, onAuthLost, onUsernameUpdated }) {
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [username, setUsername] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+
+  const submit = async () => {
+    if (busy) return;
+    if (!currentPassword) {
+      setError('Enter your current password to confirm changes.');
+      return;
+    }
+    if (!username.trim() && !newPassword) {
+      setError('Enter a new username or a new password.');
+      return;
+    }
+
+    setBusy(true);
+    setError('');
+    setSuccess('');
+
+    try {
+      const body = { current_password: currentPassword };
+      if (username.trim()) body.username = username.trim().toLowerCase();
+      if (newPassword) body.new_password = newPassword;
+
+      const { ok, status, data } = await api('/api/helper/account', {
+        method: 'PATCH',
+        token,
+        body,
+      });
+
+      if (status === 401 && data.detail === 'Current password is incorrect.') {
+        setError(detailText(data.detail, 'Could not update account settings.'));
+        return;
+      }
+      if (status === 401 || status === 403) {
+        onAuthLost();
+        return;
+      }
+      if (!ok) {
+        setError(detailText(data.detail, 'Could not update account settings.'));
+        return;
+      }
+
+      if (data.sessions_invalidated) {
+        setCurrentPassword('');
+        setUsername('');
+        setNewPassword('');
+        onAuthLost('Password updated successfully. Your session was ended for security. Please log in with your new password.');
+        return;
+      }
+
+      if (data.username) onUsernameUpdated(data.username);
+      setCurrentPassword('');
+      setUsername('');
+      setNewPassword('');
+      setSuccess('Account settings updated successfully.');
+    } catch {
+      setError('Could not reach the server. Check your connection and try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="glass-card" style={{ padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+      <div style={{ fontWeight: 750, color: 'var(--text-primary)' }}>Account settings</div>
+      <input
+        data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
+        type="password"
+        value={currentPassword}
+        onChange={(e) => { setCurrentPassword(e.target.value); setError(''); }}
+        placeholder="Current password (required)"
+        autoComplete="current-password"
+        style={inputStyle}
+      />
+      <input
+        data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
+        type="text"
+        value={username}
+        onChange={(e) => { setUsername(e.target.value.toLowerCase()); setError(''); }}
+        placeholder="New username (optional)"
+        autoComplete="username"
+        spellCheck={false}
+        style={inputStyle}
+      />
+      <input
+        data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
+        type="password"
+        value={newPassword}
+        onChange={(e) => { setNewPassword(e.target.value); setError(''); }}
+        placeholder="New password (optional)"
+        autoComplete="new-password"
+        style={inputStyle}
+      />
+      <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+        Username: 4–30 lowercase letters, numbers, dots or underscores. Password: 10–100 characters. Changing your password ends all active sessions.
+      </div>
+      {error && <div style={errorBoxStyle}><AlertTriangle size={15} />{error}</div>}
+      {success && <div style={{ fontSize: '0.84rem', color: '#10b981' }}>{success}</div>}
+      <button type="button" onClick={submit} disabled={busy || !currentPassword} className="btn-primary" style={{ padding: '0.6rem' }}>
+        {busy ? 'Updating...' : 'Update account'}
+      </button>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Inbox
 // ---------------------------------------------------------------------------
@@ -500,6 +611,7 @@ function HelperHome({ token, onLogout, onAuthLost }) {
   const [listError, setListError] = useState('');
   const [filter, setFilter] = useState('all');
   const [selectedId, setSelectedId] = useState(null);
+  const [showAccountSettings, setShowAccountSettings] = useState(false);
 
   const loadList = useCallback(async () => {
     try {
@@ -567,10 +679,23 @@ function HelperHome({ token, onLogout, onAuthLost }) {
             </div>
           )}
         </div>
-        <button type="button" onClick={onLogout} className="btn-secondary" style={{ padding: '0.45rem 0.95rem', fontSize: '0.84rem' }}>
-          <LogOut size={15} /> Log out
-        </button>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <button type="button" onClick={() => setShowAccountSettings((v) => !v)} className="btn-secondary" style={{ padding: '0.45rem 0.95rem', fontSize: '0.84rem' }}>
+            Account settings
+          </button>
+          <button type="button" onClick={onLogout} className="btn-secondary" style={{ padding: '0.45rem 0.95rem', fontSize: '0.84rem' }}>
+            <LogOut size={15} /> Log out
+          </button>
+        </div>
       </div>
+
+      {showAccountSettings && (
+        <HelperAccountSettings
+          token={token}
+          onAuthLost={onAuthLost}
+          onUsernameUpdated={(username) => setMe((current) => current ? { ...current, username } : current)}
+        />
+      )}
 
       <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'flex-start' }}>
         {/* Left: list */}
@@ -673,9 +798,9 @@ export default function HelperPortal() {
   const [token, setToken] = useState(null);
   const [notice, setNotice] = useState('');
 
-  const onAuthLost = useCallback(() => {
+  const onAuthLost = useCallback((reason) => {
     setToken(null);
-    setNotice('Your session ended. Please log in again.');
+    setNotice(reason || 'Your session ended. Please log in again.');
   }, []);
 
   const onLogout = async () => {

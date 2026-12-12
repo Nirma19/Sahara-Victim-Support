@@ -378,6 +378,116 @@ def test_legal_hold_lifecycle_release_and_reactivation():
         ).all()
         assert [a.action_type for a in audits] == ["legal_hold_placed", "legal_hold_released", "legal_hold_placed"]
 
+
+
+def test_officer_profile_uses_actual_database_name():
+    token = create_officer_token(OFFICER_1_ID)
+    response = client.get(
+        "/api/police/me",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json().get("name") == "Officer One", response.json()
+    assert response.json().get("username") == "officer1", response.json()
+
+def test_record_creation_and_audited_cleanup():
+    """B-004: exercise record creation and cleanup only in the isolated DB."""
+    token = create_officer_token(OFFICER_1_ID)
+    officer_auth = {"Authorization": f"Bearer {token}"}
+    admin_auth = {"X-Admin-Key": POLICE_ADMIN_KEY}
+
+    body = {
+        "facts": "Fictional test facts for automated regression testing.",
+        "suggested_sections": [78],
+        "final_sections": [78],
+        "case_ref": f"B004-{os.urandom(4).hex()}",
+        "note": "Automated test record; no real case.",
+        "reviewed_confirmed": False,
+    }
+
+    refused = client.post("/api/police/record", json=body, headers=officer_auth)
+    assert refused.status_code == 422, (
+        f"Expected missing confirmation to return 422, got {refused.status_code}: {refused.text}"
+    )
+
+    body["reviewed_confirmed"] = True
+    created = client.post("/api/police/record", json=body, headers=officer_auth)
+    assert created.status_code == 200, (
+        f"Record creation failed: {created.status_code}: {created.text}"
+    )
+    record_id = created.json()["record_id"]
+
+    # Confirm the officer can read their own record and decrypted facts.
+    officer_records = client.get("/api/police/records", headers=officer_auth)
+    assert officer_records.status_code == 200
+    own_record = next(
+        (item for item in officer_records.json() if item["record_id"] == record_id),
+        None,
+    )
+    assert own_record is not None, "Created record missing from officer collection."
+    assert own_record["facts"] == body["facts"]
+
+    # Confirm Police Admin sees metadata but never the officer's facts.
+    admin_records = client.get("/api/admin/police-records", headers=admin_auth)
+    assert admin_records.status_code == 200
+    admin_record = next(
+        (item for item in admin_records.json() if item["record_id"] == record_id),
+        None,
+    )
+    assert admin_record is not None, "Created record missing from Police Admin collection."
+    assert "facts" not in admin_record
+
+    # Use the official officer-request -> admin-approval -> confirmation workflow.
+    requested = client.post(
+        f"/api/police/records/{record_id}/request-deletion",
+        json={"request_reason": "Automated test cleanup of fictional record."},
+        headers=officer_auth,
+    )
+    assert requested.status_code == 200, (
+        f"Deletion request failed: {requested.status_code}: {requested.text}"
+    )
+    request_id = requested.json()["request_id"]
+
+    reviewed = client.post(
+        f"/api/admin/police/deletion-requests/{request_id}/review",
+        json={"approve": True, "admin_reason": "Approved automated test cleanup."},
+        headers=admin_auth,
+    )
+    assert reviewed.status_code == 200, (
+        f"Admin review failed: {reviewed.status_code}: {reviewed.text}"
+    )
+
+    confirmed = client.post(
+        f"/api/admin/police/deletion-requests/{request_id}/confirm-deletion",
+        json={
+            "confirm": True,
+            "confirmation_reason": "Confirm deletion of fictional automated test record.",
+        },
+        headers=admin_auth,
+    )
+    assert confirmed.status_code == 200, (
+        f"Final deletion failed: {confirmed.status_code}: {confirmed.text}"
+    )
+
+    # Verify record is gone but its metadata-only audit trail remains.
+    with isolated_test_session() as session:
+        record = session.exec(
+            select(AdviceRecord).where(AdviceRecord.record_id == record_id)
+        ).first()
+        assert record is None, "Test record still exists after confirmed deletion."
+
+        audits = session.exec(
+            select(PoliceRecordAudit).where(
+                PoliceRecordAudit.record_id == record_id
+            )
+        ).all()
+        assert any(a.action_type == "record_deleted" for a in audits), (
+            "Final deletion audit was not retained."
+        )
+        assert all(body["facts"] not in (a.reason or "") for a in audits), (
+            "Sensitive facts appeared in the audit trail."
+        )
+
 def test_legal_hold_blocks_all_deletion_paths():
     admin_auth = {"X-Admin-Key": POLICE_ADMIN_KEY}
     token = create_officer_token(OFFICER_1_ID)
@@ -668,6 +778,8 @@ def test_status_and_audit_pagination_validation():
 if __name__ == "__main__":
     print(f"Running Phase 2 Deletion Workflow Tests against isolated DB: {test_db_path}")
     tests = [
+        ("B-003: Officer profile uses actual database name", test_officer_profile_uses_actual_database_name),
+        ("B-004: Record creation and audited cleanup", test_record_creation_and_audited_cleanup),
         ("Security: General Admin rejected by all police admin endpoints", test_security_general_admin_rejected),
         ("Security: Officer auth, expired token, and cross-officer 403", test_security_officer_auth_and_ownership),
         ("Validation: Reason bounds (length and whitespace checks)", test_validation_bounds),

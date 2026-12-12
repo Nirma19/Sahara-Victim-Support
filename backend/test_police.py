@@ -4,18 +4,40 @@ Run from the backend folder (server running):
     python test_police.py             (all tests, uses about 6 Gemini calls)
     python test_police.py --no-ai     (only the tests that need no AI)
 
-Before the first run:   python create_officer.py --demo
+Before the first run: use credentials for an existing approved officer.
 """
 import os
 import sys
+import uuid
+from getpass import getpass
 
 import httpx
 from dotenv import load_dotenv
 
 load_dotenv()
 
+from sqlmodel import select
+from database import get_session, Officer, OfficerSession
+
 BASE = "http://127.0.0.1:8000"
-USERNAME, PASSWORD = "demo_officer", "***REMOVED***"
+USERNAME = (
+    os.environ.get("POLICE_TEST_USERNAME")
+    or input("Approved police officer username: ")
+).strip()
+PASSWORD = getpass("Police officer password: ")
+
+if not USERNAME or not PASSWORD:
+    sys.exit("Police test username and password are required.")
+
+with get_session() as session:
+    demo_officer = session.exec(
+        select(Officer).where(Officer.username == USERNAME)
+    ).first()
+
+if not demo_officer:
+    sys.exit("Demo officer not found. Run: python create_officer.py --demo")
+
+OFFICER_ID = demo_officer.officer_id
 GENERAL_ADMIN_KEY = os.environ.get("ADMIN_API_KEY", "")
 POLICE_ADMIN_KEY = os.environ.get("POLICE_ADMIN_API_KEY", "")
 RUN_AI = "--no-ai" not in sys.argv
@@ -54,6 +76,144 @@ def check(name, ok, detail=""):
             print("      detail:", str(detail)[:400])
 
 
+
+# ---- OFFICER REGISTRATION WORKFLOW TESTS ----
+registration_headers = {"X-Admin-Key": POLICE_ADMIN_KEY}
+test_suffix = uuid.uuid4().hex[:10]
+pending_username = "test_officer_" + test_suffix
+rejected_username = "test_reject_" + test_suffix
+test_password = "TestOfficer#2026"
+created_test_usernames = [pending_username, rejected_username]
+
+try:
+    registration_data = {
+        "username": pending_username,
+        "password": test_password,
+        "name": "Temporary Test Officer",
+        "station": "Test Station",
+        "officer_rank": "Inspector",
+    }
+
+    r = client.post("/api/police/register", json=registration_data)
+    registered = r.status_code == 200 and r.json().get("status") == "pending"
+    check("officer self-registration creates a pending account", registered, r.text)
+
+    if registered:
+        r = client.post("/api/police/register", json=registration_data)
+        check("duplicate officer username is refused", r.status_code == 409, r.text)
+
+        r = client.post(
+            "/api/police/login",
+            json={"username": pending_username, "password": test_password},
+        )
+        check("pending officer cannot log in", r.status_code == 401, r.text)
+
+    r = client.get("/api/admin/pending-officers")
+    check("pending officer list requires Police Admin key", r.status_code == 401, r.text)
+
+    if POLICE_ADMIN_KEY:
+        r = client.get(
+            "/api/admin/pending-officers",
+            headers=registration_headers,
+        )
+        pending_rows = r.json() if r.status_code == 200 else []
+        check(
+            "Police Admin can view pending officer registrations",
+            r.status_code == 200
+            and any(row.get("username") == pending_username for row in pending_rows),
+            r.text,
+        )
+
+        if registered:
+            r = client.post(
+                "/api/admin/review-officer",
+                headers=registration_headers,
+                json={
+                    "officer_id": next(
+                        (
+                            row["officer_id"]
+                            for row in pending_rows
+                            if row.get("username") == pending_username
+                        ),
+                        "",
+                    ),
+                    "action": "approve",
+                },
+            )
+            approved = r.status_code == 200 and r.json().get("status") == "approved"
+            check("Police Admin can approve a pending officer", approved, r.text)
+
+            if approved:
+                r = client.post(
+                    "/api/police/login",
+                    json={"username": pending_username, "password": test_password},
+                )
+                check("approved officer can log in with chosen username", r.status_code == 200, r.text)
+                if r.status_code == 200:
+                    client.post(
+                        "/api/police/logout",
+                        headers={"Authorization": "Bearer " + r.json()["token"]},
+                    )
+
+        rejected_data = dict(
+            registration_data,
+            username=rejected_username,
+            name="Temporary Rejected Officer",
+        )
+        r = client.post("/api/police/register", json=rejected_data)
+        rejected_registered = r.status_code == 200 and r.json().get("status") == "pending"
+        check("second test officer can submit a registration", rejected_registered, r.text)
+
+        if rejected_registered:
+            r = client.get(
+                "/api/admin/pending-officers",
+                headers=registration_headers,
+            )
+            rejected_rows = r.json() if r.status_code == 200 else []
+            rejected_id = next(
+                (
+                    row["officer_id"]
+                    for row in rejected_rows
+                    if row.get("username") == rejected_username
+                ),
+                "",
+            )
+
+            r = client.post(
+                "/api/admin/review-officer",
+                headers=registration_headers,
+                json={"officer_id": rejected_id, "action": "reject"},
+            )
+            rejected = r.status_code == 200 and r.json().get("status") == "rejected"
+            check("Police Admin can reject a pending officer", rejected, r.text)
+
+            if rejected:
+                r = client.post(
+                    "/api/police/login",
+                    json={"username": rejected_username, "password": test_password},
+                )
+                check("rejected officer cannot log in", r.status_code == 401, r.text)
+    else:
+        print("SKIP  approval/rejection tests (POLICE_ADMIN_API_KEY not found in .env)")
+
+finally:
+    # Remove only the two uniquely generated test accounts and their sessions.
+    with get_session() as session:
+        for username in created_test_usernames:
+            officer = session.exec(
+                select(Officer).where(Officer.username == username)
+            ).first()
+            if officer:
+                sessions = session.exec(
+                    select(OfficerSession).where(
+                        OfficerSession.officer_id == officer.officer_id
+                    )
+                ).all()
+                for officer_session in sessions:
+                    session.delete(officer_session)
+                session.delete(officer)
+        session.commit()
+
 # ---- login ----
 r = client.post("/api/police/login", json={"username": USERNAME, "password": "wrong-password"})
 check("wrong password is refused", r.status_code == 401, r.text)
@@ -68,7 +228,7 @@ if r.status_code != 200:
 auth = {"Authorization": "Bearer " + r.json()["token"]}
 
 r = client.get("/api/police/me", headers=auth)
-check("officer profile", r.status_code == 200 and r.json().get("name") == "Demo Officer", r.text)
+check("officer profile", r.status_code == 200 and r.json().get("name") == demo_officer.name, r.text)
 
 # ---- official text lookup ----
 r = client.get("/api/police/section/78", headers=auth)
@@ -137,35 +297,96 @@ else:
     saved_numbers = [78]
 
 # ---- sign-off and audit record ----
-body = {"facts": saved_facts, "suggested_sections": saved_numbers, "final_sections": [78],
-        "case_ref": "TEST-001", "note": "fictional test case", "reviewed_confirmed": False}
-r = client.post("/api/police/record", headers=auth, json=body)
-check("recording without the confirmation tick is refused", r.status_code == 422, r.text)
-
-body["reviewed_confirmed"] = True
-r = client.post("/api/police/record", headers=auth, json=body)
-check("recording with confirmation works", r.status_code == 200, r.text)
-record_id = r.json().get("record_id") if r.status_code == 200 else ""
-
-body_bad = dict(body, final_sections=[9999])
-r = client.post("/api/police/record", headers=auth, json=body_bad)
-check("recording an unknown section number is refused", r.status_code == 422, r.text)
-
-r = client.get("/api/police/records", headers=auth)
-ok = r.status_code == 200 and any(x["record_id"] == record_id and x["facts"] == saved_facts for x in r.json())
-check("the officer can read their own record (facts decrypt correctly)", ok, r.text)
-
-# ---- admin view must not contain the facts ----
 r = client.get("/api/admin/police-records")
 check("admin list needs the admin key", r.status_code == 401, r.text)
+
+admin_access = False
 if POLICE_ADMIN_KEY:
-    r = client.get("/api/admin/police-records", headers={"X-Admin-Key": POLICE_ADMIN_KEY})
-    rows = r.json() if r.status_code == 200 else []
-    ok = r.status_code == 200 and any(x["record_id"] == record_id for x in rows)
-    check("admin can see the record details (who, when, sections)", ok, r.text)
-    check("admin list does NOT include the facts", all("facts" not in x for x in rows), rows[:1])
+    admin_headers = {"X-Admin-Key": POLICE_ADMIN_KEY}
+    r = client.get("/api/admin/police-records", headers=admin_headers)
+    admin_access = r.status_code == 200
+    check("configured police admin key is accepted", admin_access, r.text)
 else:
-    print("SKIP  police admin checks (POLICE_ADMIN_API_KEY not found in .env)")
+    print("SKIP  record creation and cleanup (POLICE_ADMIN_API_KEY not found in .env)")
+
+if admin_access:
+    body = {
+        "facts": saved_facts,
+        "suggested_sections": saved_numbers,
+        "final_sections": [78],
+        "case_ref": "TEST-" + uuid.uuid4().hex[:8],
+        "note": "fictional integration test case",
+        "reviewed_confirmed": False,
+    }
+    r = client.post("/api/police/record", headers=auth, json=body)
+    check("recording without the confirmation tick is refused", r.status_code == 422, r.text)
+
+    body["reviewed_confirmed"] = True
+    r = client.post("/api/police/record", headers=auth, json=body)
+    check("recording with confirmation works", r.status_code == 200, r.text)
+    record_id = r.json().get("record_id") if r.status_code == 200 else ""
+
+    body_bad = dict(body, final_sections=[9999])
+    r = client.post("/api/police/record", headers=auth, json=body_bad)
+    check("recording an unknown section number is refused", r.status_code == 422, r.text)
+
+    if record_id:
+        r = client.get("/api/police/records", headers=auth)
+        ok = r.status_code == 200 and any(
+            x["record_id"] == record_id and x["facts"] == saved_facts
+            for x in r.json()
+        )
+        check("the officer can read their own record (facts decrypt correctly)", ok, r.text)
+
+        r = client.get("/api/admin/police-records", headers=admin_headers)
+        rows = r.json() if r.status_code == 200 else []
+        ok = r.status_code == 200 and any(x["record_id"] == record_id for x in rows)
+        check("admin can see the record details (who, when, sections)", ok, r.text)
+        check("admin list does NOT include the facts", all("facts" not in x for x in rows), rows[:1])
+
+        # Clean up only through the official audited deletion workflow.
+        r = client.post(
+            f"/api/police/records/{record_id}/request-deletion",
+            headers=auth,
+            json={"request_reason": "Temporary integration-test record cleanup."},
+        )
+        request_id = r.json().get("request_id") if r.status_code == 200 else ""
+        check("test record deletion request is created", bool(request_id), r.text)
+
+        if request_id:
+            r = client.post(
+                f"/api/admin/police/deletion-requests/{request_id}/review",
+                headers=admin_headers,
+                json={
+                    "approve": True,
+                    "admin_reason": "Approved cleanup of temporary integration-test record.",
+                },
+            )
+            approved = r.status_code == 200 and r.json().get("status") == "approved"
+            check("admin approves test record cleanup", approved, r.text)
+
+            if approved:
+                r = client.post(
+                    f"/api/admin/police/deletion-requests/{request_id}/confirm-deletion",
+                    headers=admin_headers,
+                    json={
+                        "confirm": True,
+                        "confirmation_reason": "Confirm removal of temporary integration-test record.",
+                    },
+                )
+                check(
+                    "test record is deleted through the audited workflow",
+                    r.status_code == 200 and r.json().get("status") == "completed",
+                    r.text,
+                )
+
+                r = client.get("/api/police/records", headers=auth)
+                still_exists = r.status_code == 200 and any(
+                    x["record_id"] == record_id for x in r.json()
+                )
+                check("deleted test record is no longer visible to the officer", not still_exists, r.text)
+else:
+    print("SKIP  police record creation tests (valid Police Admin key required for audited cleanup)")
 
 
 # ---- admin credentials must not cross between admin areas ----

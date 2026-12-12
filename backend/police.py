@@ -8,20 +8,22 @@ import hashlib
 import json
 import logging
 import os
+import re
 import time
 import uuid
 import sqlite3
+import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
 
 import numpy as np
 from dotenv import load_dotenv
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from google import genai
 from google.genai import errors, types
 from pydantic import BaseModel
 from sqlalchemy import update
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import OperationalError, IntegrityError
 from sqlmodel import select
 
 from database import (
@@ -33,7 +35,7 @@ from database import (
     PoliceRecordAudit,
     PoliceRecordLegalHold,
 )
-from security import verify_password, new_token, hash_token, encrypt_text, decrypt_text
+from security import hash_password, verify_password, new_token, hash_token, encrypt_text, decrypt_text
 
 load_dotenv()
 logger = logging.getLogger("sahara.police")
@@ -46,7 +48,14 @@ router = APIRouter()
 SESSION_SECONDS = 8 * 3600
 MAX_FAILED_LOGINS = 5
 LOGIN_WINDOW_SECONDS = 15 * 60
+MAX_LOGIN_ATTEMPTS_PER_IP = 20
+LOGIN_IP_WINDOW_SECONDS = 60
 FAILED_LOGINS = {}
+LOGIN_IP_EVENTS = {}
+LOGIN_LOCK = threading.Lock()
+LOGIN_KEY_LOCKS = [threading.Lock() for _ in range(64)]
+LOGIN_CLEANUP_INTERVAL_SECONDS = 5 * 60
+LOGIN_CLEANUP_STATE = {"last": 0}
 RATE_EVENTS = {}
 POLICE_ADMIN_API_KEY = os.environ.get("POLICE_ADMIN_API_KEY", "")
 LAST_AI_ERROR: ContextVar[str] = ContextVar("LAST_AI_ERROR", default="")
@@ -325,25 +334,123 @@ Other candidate sections (official text):
 
 
 # ---------------------------------------------------------------- officer login
+def cleanup_login_limits(now):
+    """Periodically discard expired login-rate-limit entries."""
+    with LOGIN_LOCK:
+        if now - LOGIN_CLEANUP_STATE["last"] < LOGIN_CLEANUP_INTERVAL_SECONDS:
+            return
+
+        for key, timestamps in list(FAILED_LOGINS.items()):
+            active = [t for t in timestamps if now - t < LOGIN_WINDOW_SECONDS]
+            if active:
+                FAILED_LOGINS[key] = active
+            else:
+                FAILED_LOGINS.pop(key, None)
+
+        for client_ip, timestamps in list(LOGIN_IP_EVENTS.items()):
+            active = [t for t in timestamps if now - t < LOGIN_IP_WINDOW_SECONDS]
+            if active:
+                LOGIN_IP_EVENTS[client_ip] = active
+            else:
+                LOGIN_IP_EVENTS.pop(client_ip, None)
+
+        LOGIN_CLEANUP_STATE["last"] = now
+
+
 class OfficerLoginRequest(BaseModel):
     username: str
     password: str
 
 
-def authenticate_officer(username, password):
-    now = time.time()
-    key = username.strip().lower()
-    attempts = [t for t in FAILED_LOGINS.get(key, []) if now - t < LOGIN_WINDOW_SECONDS]
-    if len(attempts) >= MAX_FAILED_LOGINS:
-        raise HTTPException(status_code=429, detail="Too many failed attempts. Try again in 15 minutes.")
-    with get_session() as session:
-        officer = session.exec(select(Officer).where(Officer.username == key)).first()
-        if not (officer and officer.active and verify_password(password, officer.password_hash)):
-            attempts.append(now)
+class OfficerRegistrationRequest(BaseModel):
+    username: str
+    password: str
+    name: str
+    station: str = ""
+    officer_rank: str = ""
+
+
+class OfficerReviewRequest(BaseModel):
+    officer_id: str
+    action: str
+
+
+class OfficerAccountUpdateRequest(BaseModel):
+    current_password: str
+    username: str | None = None
+    new_password: str | None = None
+
+
+def authenticate_officer(username, password, client_ip):
+    cleanup_login_limits(time.time())
+    normalized_username = username.strip().lower()
+    key = (normalized_username, client_ip)
+
+    # Serialize attempts for this username + IP without blocking other officers.
+    key_lock = LOGIN_KEY_LOCKS[hash(key) % len(LOGIN_KEY_LOCKS)]
+
+    with key_lock:
+        now = time.time()
+
+        with LOGIN_LOCK:
+            ip_attempts = [
+                t for t in LOGIN_IP_EVENTS.get(client_ip, [])
+                if now - t < LOGIN_IP_WINDOW_SECONDS
+            ]
+
+            if len(ip_attempts) >= MAX_LOGIN_ATTEMPTS_PER_IP:
+                LOGIN_IP_EVENTS[client_ip] = ip_attempts
+                raise HTTPException(
+                    status_code=429,
+                    detail="Too many login attempts from this network. Please wait a minute.",
+                )
+
+            ip_attempts.append(now)
+            LOGIN_IP_EVENTS[client_ip] = ip_attempts
+
+            attempts = [
+                t for t in FAILED_LOGINS.get(key, [])
+                if now - t < LOGIN_WINDOW_SECONDS
+            ]
+
+            if len(attempts) >= MAX_FAILED_LOGINS:
+                FAILED_LOGINS[key] = attempts
+                raise HTTPException(
+                    status_code=429,
+                    detail="Too many failed attempts for this username. Try again in 15 minutes.",
+                )
+
             FAILED_LOGINS[key] = attempts
-            raise HTTPException(status_code=401, detail="Invalid username or password.")
-        FAILED_LOGINS.pop(key, None)
-        return officer.officer_id
+
+        with get_session() as session:
+            officer = session.exec(
+                select(Officer).where(Officer.username == normalized_username)
+            ).first()
+
+            valid = (
+                officer
+                and officer.active
+                and officer.approval_status == "approved"
+                and verify_password(password, officer.password_hash)
+            )
+
+            if not valid:
+                with LOGIN_LOCK:
+                    attempts = FAILED_LOGINS.get(key, [])
+                    attempts.append(time.time())
+                    FAILED_LOGINS[key] = attempts
+
+                raise HTTPException(
+                    status_code=401,
+                    detail="Invalid username or password, or account not approved.",
+                )
+
+            officer_id_result = officer.officer_id
+
+        with LOGIN_LOCK:
+            FAILED_LOGINS.pop(key, None)
+
+        return officer_id_result
 
 
 def require_officer(authorization: str = Header(None)):
@@ -357,6 +464,8 @@ def require_officer(authorization: str = Header(None)):
         officer = session.exec(select(Officer).where(Officer.officer_id == sess.officer_id)).first()
         if not officer or not officer.active:
             raise HTTPException(status_code=403, detail="This officer account is not active.")
+        if officer.approval_status != "approved":
+            raise HTTPException(status_code=403, detail="This officer account is not approved.")
         return officer.officer_id
 
 
@@ -366,9 +475,130 @@ def require_police_admin(x_admin_key: str = Header(None)):
     return True
 
 
+# Registration throttling is separate from login throttling.
+OFFICER_REGISTRATION_EVENTS = {}
+OFFICER_REGISTRATION_LOCK = threading.Lock()
+
+
+@router.post("/api/police/register")
+def register_officer(request: OfficerRegistrationRequest, http_request: Request):
+    client_ip = http_request.client.host if http_request.client else "unknown"
+    now = time.time()
+
+    with OFFICER_REGISTRATION_LOCK:
+        recent = [
+            timestamp
+            for timestamp in OFFICER_REGISTRATION_EVENTS.get(client_ip, [])
+            if now - timestamp < 3600
+        ]
+        if len(recent) >= 5:
+            OFFICER_REGISTRATION_EVENTS[client_ip] = recent
+            raise HTTPException(
+                status_code=429,
+                detail="Too many registration attempts. Please try again later.",
+            )
+        recent.append(now)
+        OFFICER_REGISTRATION_EVENTS[client_ip] = recent
+
+    username = request.username.strip().lower()
+    name = request.name.strip()
+    station = request.station.strip()
+    officer_rank = request.officer_rank.strip()
+
+    if not re.fullmatch(r"[a-z0-9_.]{4,30}", username):
+        raise HTTPException(
+            status_code=422,
+            detail="Username must be 4–30 characters using letters, numbers, dots or underscores.",
+        )
+    if not 10 <= len(request.password) <= 100:
+        raise HTTPException(status_code=422, detail="Password must be 10–100 characters.")
+    if not 2 <= len(name) <= 100:
+        raise HTTPException(status_code=422, detail="Name must be 2–100 characters.")
+    if len(station) > 120 or len(officer_rank) > 80:
+        raise HTTPException(status_code=422, detail="Station or rank is too long.")
+
+    with get_session() as session:
+        existing_usernames = session.exec(select(Officer.username)).all()
+        if any(existing.lower() == username for existing in existing_usernames):
+            raise HTTPException(status_code=409, detail="That username is already taken.")
+
+        officer = Officer(
+            officer_id=uuid.uuid4().hex,
+            username=username,
+            password_hash=hash_password(request.password),
+            name=name,
+            station=station,
+            officer_rank=officer_rank,
+            active=True,
+            approval_status="pending",
+        )
+        session.add(officer)
+        try:
+            session.commit()
+        except IntegrityError:
+            session.rollback()
+            raise HTTPException(status_code=409, detail="That username is already taken.")
+
+    return {
+        "status": "pending",
+        "message": "Registration submitted. You can log in after Police Admin approves your account.",
+    }
+
+
+@router.get("/api/admin/pending-officers")
+def list_pending_officers(admin: bool = Depends(require_police_admin)):
+    with get_session() as session:
+        officers = session.exec(
+            select(Officer).where(Officer.approval_status == "pending")
+            .order_by(Officer.name)
+        ).all()
+
+        return [
+            {
+                "officer_id": officer.officer_id,
+                "username": officer.username,
+                "name": officer.name,
+                "station": officer.station,
+                "rank": officer.officer_rank,
+            }
+            for officer in officers
+        ]
+
+
+@router.post("/api/admin/review-officer")
+def review_officer_registration(
+    request: OfficerReviewRequest,
+    admin: bool = Depends(require_police_admin),
+):
+    action = request.action.strip().lower()
+    if action not in {"approve", "reject"}:
+        raise HTTPException(status_code=422, detail="Action must be approve or reject.")
+
+    with get_session() as session:
+        officer = session.exec(
+            select(Officer).where(Officer.officer_id == request.officer_id)
+        ).first()
+
+        if not officer:
+            raise HTTPException(status_code=404, detail="Officer registration not found.")
+        if officer.approval_status != "pending":
+            raise HTTPException(
+                status_code=409,
+                detail="This registration has already been reviewed.",
+            )
+
+        officer.approval_status = "approved" if action == "approve" else "rejected"
+        session.add(officer)
+        session.commit()
+        reviewed_status = officer.approval_status
+
+    return {"status": reviewed_status}
+
+
 @router.post("/api/police/login")
-def officer_login(request: OfficerLoginRequest):
-    officer_id = authenticate_officer(request.username, request.password)
+def officer_login(request: OfficerLoginRequest, http_request: Request):
+    client_ip = http_request.client.host if http_request.client else "unknown"
+    officer_id = authenticate_officer(request.username, request.password, client_ip)
     now = time.time()
     with get_session() as session:
         for old in session.exec(select(OfficerSession).where(OfficerSession.expires_at < now)).all():
@@ -396,8 +626,74 @@ def officer_logout(authorization: str = Header(None)):
 def officer_me(officer_id: str = Depends(require_officer)):
     with get_session() as session:
         officer = session.exec(select(Officer).where(Officer.officer_id == officer_id)).first()
-        return {"name": officer.name, "station": officer.station, "rank": officer.officer_rank,
+        return {"username": officer.username, "name": officer.name,
+                "station": officer.station, "rank": officer.officer_rank,
                 "notice": NOTICE}
+
+
+@router.patch("/api/police/account")
+def update_officer_account(
+    request: OfficerAccountUpdateRequest,
+    officer_id: str = Depends(require_officer),
+):
+    username = request.username.strip().lower() if request.username is not None else None
+    new_password = request.new_password
+
+    if username is None and new_password is None:
+        raise HTTPException(status_code=422, detail="Provide a new username or password.")
+
+    if username is not None and not re.fullmatch(r"[a-z0-9_.]{4,30}", username):
+        raise HTTPException(
+            status_code=422,
+            detail="Username must be 4–30 characters using letters, numbers, dots or underscores.",
+        )
+
+    if new_password is not None and not 10 <= len(new_password) <= 100:
+        raise HTTPException(status_code=422, detail="New password must be 10–100 characters.")
+
+    with get_session() as session:
+        officer = session.exec(
+            select(Officer).where(Officer.officer_id == officer_id)
+        ).first()
+
+        if not officer or not verify_password(request.current_password, officer.password_hash):
+            raise HTTPException(status_code=401, detail="Current password is incorrect.")
+
+        if username is not None:
+            existing = session.exec(select(Officer.username)).all()
+            if any(
+                item.lower() == username and item.lower() != officer.username.lower()
+                for item in existing
+            ):
+                raise HTTPException(status_code=409, detail="That username is already taken.")
+            officer.username = username
+
+        password_changed = new_password is not None
+        if password_changed:
+            officer.password_hash = hash_password(new_password)
+
+        session.add(officer)
+
+        if password_changed:
+            sessions = session.exec(
+                select(OfficerSession).where(OfficerSession.officer_id == officer_id)
+            ).all()
+            for old_session in sessions:
+                session.delete(old_session)
+
+        try:
+            session.commit()
+        except IntegrityError:
+            session.rollback()
+            raise HTTPException(status_code=409, detail="That username is already taken.")
+
+        updated_username = officer.username
+
+    return {
+        "status": "updated",
+        "username": updated_username,
+        "sessions_invalidated": password_changed,
+    }
 
 
 # ---------------------------------------------------------------- advisor

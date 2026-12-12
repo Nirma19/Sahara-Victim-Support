@@ -176,28 +176,65 @@ function OfficialText({ text }) {
 // Login
 // ---------------------------------------------------------------------------
 function OfficerLogin({ onLoggedIn, message }) {
+  const [mode, setMode] = useState('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [name, setName] = useState('');
+  const [station, setStation] = useState('');
+  const [rank, setRank] = useState('');
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
 
   const submit = async () => {
     if (!username.trim() || !password || busy) return;
+    if (mode === 'register' && !name.trim()) {
+      setError('Please enter your name.');
+      return;
+    }
+
     setBusy(true);
     setError('');
+    setNotice('');
+
     try {
-      const { ok, data } = await api('/api/police/login', {
-        method: 'POST',
-        body: { username: username.trim().toLowerCase(), password },
-        timeoutMs: 30000,
-      });
-      if (!ok) {
-        setError(detailText(data.detail, 'Could not log in. Please try again.'));
-        return;
+      if (mode === 'login') {
+        const { ok, data } = await api('/api/police/login', {
+          method: 'POST',
+          body: { username: username.trim().toLowerCase(), password },
+          timeoutMs: 30000,
+        });
+
+        if (!ok) {
+          setError(detailText(data.detail, 'Could not log in. Please try again.'));
+          return;
+        }
+
+        setPassword('');
+        onLoggedIn(data.token);
+      } else {
+        const { ok, data } = await api('/api/police/register', {
+          method: 'POST',
+          body: {
+            username: username.trim().toLowerCase(),
+            password,
+            name: name.trim(),
+            station: station.trim(),
+            officer_rank: rank.trim(),
+          },
+          timeoutMs: 30000,
+        });
+
+        if (!ok) {
+          setError(detailText(data.detail, 'Could not submit registration. Please try again.'));
+          return;
+        }
+
+        setPassword('');
+        setMode('login');
+        setNotice('Registration submitted. Your account is pending Police Admin approval. You can log in after approval.');
       }
-      setPassword('');
-      onLoggedIn(data.token);
     } catch (e) {
       setError(friendlyError(e));
     } finally {
@@ -205,19 +242,64 @@ function OfficerLogin({ onLoggedIn, message }) {
     }
   };
 
+  const switchMode = (nextMode) => {
+    setMode(nextMode);
+    setError('');
+    setNotice('');
+  };
+
   return (
     <div className="glass-card" style={{ padding: '1.75rem', maxWidth: 460, margin: '2.5rem auto', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
         <Scale size={22} color="var(--accent-primary)" />
-        <h2 style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--text-primary)' }}>Officer login</h2>
+        <h2 style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+          {mode === 'login' ? 'Officer login' : 'Officer registration'}
+        </h2>
       </div>
+
       <Notice text={DEFAULT_NOTICE} />
-      {message && (
+
+      {message && mode === 'login' && (
         <div style={errorBoxStyle}>
           <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
           {message}
         </div>
       )}
+
+      {notice && (
+        <div style={{ ...errorBoxStyle, background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.3)', color: 'var(--text-primary)' }}>
+          <CheckCircle2 size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+          {notice}
+        </div>
+      )}
+
+      {mode === 'register' && (
+        <>
+          <input
+            type="text"
+            value={name}
+            onChange={(e) => { setName(e.target.value); setError(''); }}
+            placeholder="Full name"
+            autoComplete="name"
+            style={inputStyle}
+          />
+          <input
+            type="text"
+            value={station}
+            onChange={(e) => { setStation(e.target.value); setError(''); }}
+            placeholder="Police station (optional)"
+            style={inputStyle}
+          />
+          <input
+            type="text"
+            value={rank}
+            onChange={(e) => { setRank(e.target.value); setError(''); }}
+            placeholder="Rank (optional)"
+            style={inputStyle}
+          />
+        </>
+      )}
+
       <input
         type="text"
         value={username}
@@ -228,6 +310,7 @@ function OfficerLogin({ onLoggedIn, message }) {
         spellCheck={false}
         style={inputStyle}
       />
+
       <div style={{ position: 'relative' }}>
         <input
           type={show ? 'text' : 'password'}
@@ -235,7 +318,7 @@ function OfficerLogin({ onLoggedIn, message }) {
           onChange={(e) => { setPassword(e.target.value); setError(''); }}
           onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
           placeholder="Password"
-          autoComplete="current-password"
+          autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
           style={{ ...inputStyle, paddingRight: '2.75rem' }}
         />
         <button
@@ -251,27 +334,51 @@ function OfficerLogin({ onLoggedIn, message }) {
           {show ? <EyeOff size={18} /> : <Eye size={18} />}
         </button>
       </div>
+
+      {mode === 'register' && (
+        <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+          Username: 4–30 characters using lowercase letters, numbers, dots or underscores.
+          Password: 10–100 characters. Registration requires Police Admin approval before login.
+        </div>
+      )}
+
       {error && (
         <div style={errorBoxStyle}>
           <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
           {error}
         </div>
       )}
+
       <button
         type="button"
         onClick={submit}
-        disabled={!username.trim() || !password || busy}
+        disabled={!username.trim() || !password || busy || (mode === 'register' && !name.trim())}
         className="btn-primary"
         style={{ padding: '0.65rem' }}
       >
         {busy ? (
-          <><Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} /> Logging in...</>
+          <><Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} /> {mode === 'login' ? 'Logging in...' : 'Submitting...'}</>
         ) : (
-          <><LockKeyhole size={16} /> Log in</>
+          <><LockKeyhole size={16} /> {mode === 'login' ? 'Log in' : 'Submit registration'}</>
         )}
       </button>
-      <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', lineHeight: 1.6 }}>
-        Officer accounts are created by the administrator. There is no sign-up.
+
+      <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', lineHeight: 1.6 }}>
+        {mode === 'login' ? (
+          <>
+            Need an officer account?{' '}
+            <button type="button" onClick={() => switchMode('register')} style={{ border: 0, padding: 0, background: 'none', color: 'var(--accent-primary)', cursor: 'pointer', font: 'inherit' }}>
+              Register here
+            </button>
+          </>
+        ) : (
+          <>
+            Already registered?{' '}
+            <button type="button" onClick={() => switchMode('login')} style={{ border: 0, padding: 0, background: 'none', color: 'var(--accent-primary)', cursor: 'pointer', font: 'inherit' }}>
+              Back to login
+            </button>
+          </>
+        )}
       </div>
     </div>
   );
@@ -909,12 +1016,122 @@ function RecordsPanel({ token, me, active, onAuthLost }) {
   );
 }
 
+
+function OfficerAccountSettings({ token, onAuthLost, onUsernameUpdated }) {
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [username, setUsername] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+
+  const submit = async () => {
+    if (busy) return;
+    if (!currentPassword) {
+      setError('Enter your current password to confirm changes.');
+      return;
+    }
+    if (!username.trim() && !newPassword) {
+      setError('Enter a new username or a new password.');
+      return;
+    }
+
+    setBusy(true);
+    setError('');
+    setSuccess('');
+
+    try {
+      const body = { current_password: currentPassword };
+      if (username.trim()) body.username = username.trim().toLowerCase();
+      if (newPassword) body.new_password = newPassword;
+
+      const { ok, status, data } = await api('/api/police/account', {
+        method: 'PATCH',
+        token,
+        body,
+        timeoutMs: 30000,
+      });
+
+      if (status === 401 && data.detail === 'Current password is incorrect.') {
+        setError(detailText(data.detail, 'Could not update account settings.'));
+        return;
+      }
+      if (status === 401 || status === 403) {
+        onAuthLost();
+        return;
+      }
+      if (!ok) {
+        setError(detailText(data.detail, 'Could not update account settings.'));
+        return;
+      }
+
+      if (data.sessions_invalidated) {
+        setCurrentPassword('');
+        setUsername('');
+        setNewPassword('');
+        onAuthLost('Password updated successfully. Your session was ended for security. Please log in with your new password.');
+        return;
+      }
+
+      if (data.username) onUsernameUpdated(data.username);
+      setCurrentPassword('');
+      setUsername('');
+      setNewPassword('');
+      setSuccess('Account settings updated successfully.');
+    } catch {
+      setError('Could not reach the server. Check your connection and try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="glass-card" style={{ padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+      <div style={{ fontWeight: 750, color: 'var(--text-primary)' }}>Account settings</div>
+      <input
+        type="password"
+        value={currentPassword}
+        onChange={(e) => { setCurrentPassword(e.target.value); setError(''); }}
+        placeholder="Current password (required)"
+        autoComplete="current-password"
+        style={inputStyle}
+      />
+      <input
+        type="text"
+        value={username}
+        onChange={(e) => { setUsername(e.target.value.toLowerCase()); setError(''); }}
+        placeholder="New username (optional)"
+        autoComplete="username"
+        spellCheck={false}
+        style={inputStyle}
+      />
+      <input
+        type="password"
+        value={newPassword}
+        onChange={(e) => { setNewPassword(e.target.value); setError(''); }}
+        placeholder="New password (optional)"
+        autoComplete="new-password"
+        style={inputStyle}
+      />
+      <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+        Username: 4–30 lowercase letters, numbers, dots or underscores. Password: 10–100 characters. Changing your password ends all active sessions.
+      </div>
+      {error && <div style={errorBoxStyle}><AlertTriangle size={15} />{error}</div>}
+      {success && <div style={{ fontSize: '0.84rem', color: '#10b981' }}>{success}</div>}
+      <button type="button" onClick={submit} disabled={busy || !currentPassword} className="btn-primary" style={{ padding: '0.6rem' }}>
+        {busy ? 'Updating...' : 'Update account'}
+      </button>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // After login
 // ---------------------------------------------------------------------------
 function PoliceHome({ token, onLogout, onAuthLost }) {
   const [me, setMe] = useState(null);
   const [tab, setTab] = useState('suggest');
+  const [showAccountSettings, setShowAccountSettings] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -943,10 +1160,23 @@ function PoliceHome({ token, onLogout, onAuthLost }) {
             </div>
           )}
         </div>
-        <button type="button" onClick={onLogout} className="btn-secondary" style={{ padding: '0.45rem 0.95rem', fontSize: '0.84rem' }}>
-          <LogOut size={15} /> Log out
-        </button>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <button type="button" onClick={() => setShowAccountSettings((v) => !v)} className="btn-secondary" style={{ padding: '0.45rem 0.95rem', fontSize: '0.84rem' }}>
+            Account settings
+          </button>
+          <button type="button" onClick={onLogout} className="btn-secondary" style={{ padding: '0.45rem 0.95rem', fontSize: '0.84rem' }}>
+            <LogOut size={15} /> Log out
+          </button>
+        </div>
       </div>
+
+      {showAccountSettings && (
+        <OfficerAccountSettings
+          token={token}
+          onAuthLost={onAuthLost}
+          onUsernameUpdated={(username) => setMe((current) => current ? { ...current, username } : current)}
+        />
+      )}
 
       <Notice text={(me && me.notice) || DEFAULT_NOTICE} />
 
@@ -995,9 +1225,9 @@ export default function PolicePortal() {
   const [token, setToken] = useState(null);
   const [message, setMessage] = useState('');
 
-  const onAuthLost = useCallback(() => {
+  const onAuthLost = useCallback((reason) => {
     setToken(null);
-    setMessage('Your session ended. Please log in again.');
+    setMessage(reason || 'Your session ended. Please log in again.');
   }, []);
 
   const onLogout = async () => {

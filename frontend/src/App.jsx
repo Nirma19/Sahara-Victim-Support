@@ -110,15 +110,27 @@ function AppShell() {
     try {
       if (navigator.clipboard) navigator.clipboard.writeText(' ').catch(() => {});
     } catch (e) { /* ignore */ }
-    // Step back to the first Sahara page of this visit, then replace it, so the
-    // Back button does not return to a Sahara page
-    const idx = window.history.state && typeof window.history.state.idx === 'number'
+    // Return to the first Sahara entry, then replace it with the exit destination.
+    const idx = window.history.state && Number.isInteger(window.history.state.idx)
       ? window.history.state.idx
       : 0;
+
     if (idx > 0) {
-      window.addEventListener('popstate', () => window.location.replace(target), { once: true });
+      let fallbackTimer;
+
+      const finishExit = () => {
+        clearTimeout(fallbackTimer);
+        window.location.replace(target);
+      };
+
+      window.addEventListener('popstate', finishExit, { once: true });
       window.history.go(-idx);
-      setTimeout(() => window.location.replace(target), 800);
+
+      // Fallback in case the browser does not dispatch the expected event.
+      fallbackTimer = setTimeout(() => {
+        window.removeEventListener('popstate', finishExit);
+        window.location.replace(target);
+      }, 1500);
     } else {
       window.location.replace(target);
     }

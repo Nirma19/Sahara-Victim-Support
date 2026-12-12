@@ -19,7 +19,8 @@ RISK_KEYWORDS = [
     "attacked me", "assaulted",
 
     # Direct threats
-    "threatened to kill", "said he'll kill", "said hell kill",
+    "threatened to kill", "threatening to kill", "threatens to kill",
+    "threatening me", "said he'll kill", "said hell kill",
     "going to kill me",
 
     # Explicit urgency

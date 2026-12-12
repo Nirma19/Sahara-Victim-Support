@@ -41,6 +41,11 @@ export default function DraftGeneratorScreen({ sessionId }) {
       });
 
       const data = await response.json();
+      if (!response.ok) {
+        setDraftText(data.detail || 'Could not generate a formal draft. Please try again.');
+        setIsDraftType(false);
+        return;
+      }
       if (data.type === 'draft' && data.reply) {
         setDraftText(data.reply);
         setIsDraftType(true);
@@ -67,11 +72,13 @@ export default function DraftGeneratorScreen({ sessionId }) {
     if (!isDraftType || !draftText) return;
     const element = document.createElement('a');
     const file = new Blob([draftText], { type: 'text/plain' });
-    element.href = URL.createObjectURL(file);
+    const downloadUrl = URL.createObjectURL(file);
+    element.href = downloadUrl;
     element.download = `Sahara_Complaint_Draft_${Date.now()}.txt`;
     document.body.appendChild(element);
     element.click();
     document.body.removeChild(element);
+    setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
   };
 
   const handleVerifyClaim = async () => {
@@ -87,6 +94,14 @@ export default function DraftGeneratorScreen({ sessionId }) {
       });
 
       const data = await response.json();
+      if (!response.ok) {
+        setVerificationResult({
+          verdict: 'check_failed',
+          explanation: data.detail || 'Claim verification service returned an error.',
+          sources: []
+        });
+        return;
+      }
       setVerificationResult(data);
     } catch (err) {
       setVerificationResult({
