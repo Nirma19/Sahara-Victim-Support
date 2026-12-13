@@ -911,15 +911,28 @@ function FlaggedMessages({ adminKey, onUnauthorized, onSelectHelper, onCountsCha
   const [reviewStates, setReviewStates] = useState({});
   const [purging, setPurging] = useState(false);
   const [purgeResult, setPurgeResult] = useState('');
+  const [holds, setHolds] = useState({});
+  const [holdStates, setHoldStates] = useState({});
 
   const load = useCallback(async () => {
     setLoading(true); setError('');
     try {
-      const res = await adminFetch('/api/admin/flagged-messages', adminKey);
-      if (res.status === 401) { onUnauthorized(); return; }
-      if (!res.ok) { setError(`Error ${res.status}: Failed to load.`); setLoading(false); return; }
+      const [res, holdRes] = await Promise.all([
+        adminFetch('/api/admin/flagged-messages', adminKey),
+        adminFetch('/api/admin/flagged-message-holds', adminKey),
+      ]);
+      if (res.status === 401 || holdRes.status === 401) { onUnauthorized(); return; }
+      if (!res.ok || !holdRes.ok) {
+        setError(`Error ${res.status !== 200 ? res.status : holdRes.status}: Failed to load.`);
+        setLoading(false);
+        return;
+      }
       const d = await res.json();
+      const hd = await holdRes.json();
       setItems(Array.isArray(d) ? d : d.flagged || d.messages || []);
+      setHolds(Object.fromEntries(
+        (Array.isArray(hd) ? hd : []).map(h => [h.flagged_message_id, h])
+      ));
     } catch { setError('Network error.'); }
     setLoading(false);
   }, [adminKey, onUnauthorized]);
@@ -937,6 +950,37 @@ function FlaggedMessages({ adminKey, onUnauthorized, onSelectHelper, onCountsCha
       setItems(p => p.map(m => (m.flagged_id ?? m.id) === fid ? { ...m, reviewed: true } : m));
       if (onCountsChanged) onCountsChanged();
     } catch { setReviewStates(s => ({ ...s, [fid]: 'error' })); }
+  };
+
+  const manageLegalHold = async (fid, releasing) => {
+    const reason = window.prompt(
+      releasing ? 'Reason for releasing this legal hold:' : 'Reason for placing this legal hold:'
+    );
+    if (reason === null) return;
+    if (!reason.trim() || reason.trim().length > 500) {
+      window.alert('Please enter a reason between 1 and 500 characters.');
+      return;
+    }
+
+    setHoldStates(s => ({ ...s, [fid]: 'pending' }));
+    try {
+      const endpoint = releasing
+        ? `/api/admin/flagged-messages/${fid}/legal-hold/release`
+        : `/api/admin/flagged-messages/${fid}/legal-hold`;
+      const res = await adminFetch(endpoint, adminKey, {
+        method: 'POST',
+        body: JSON.stringify({ reason: reason.trim() }),
+      });
+      if (res.status === 401) { onUnauthorized(); return; }
+      if (!res.ok) {
+        setHoldStates(s => ({ ...s, [fid]: 'error' }));
+        return;
+      }
+      setHoldStates(s => ({ ...s, [fid]: 'done' }));
+      await load();
+    } catch {
+      setHoldStates(s => ({ ...s, [fid]: 'error' }));
+    }
   };
 
   const handlePurge = async () => {
@@ -1003,7 +1047,7 @@ function FlaggedMessages({ adminKey, onUnauthorized, onSelectHelper, onCountsCha
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flex: '1 1 300px' }}>
           <span style={{ fontSize: '1rem' }}>ℹ️</span>
           <span>
-            Cleanup runs when the server starts or when an administrator selects Run cleanup now. It deletes reviewed messages older than 180 days, except messages associated with rejected helpers. Unreviewed messages are retained.
+            Cleanup runs when the server starts or when an administrator selects Run cleanup now. It deletes reviewed flagged messages older than 180 days, except messages associated with rejected helpers or protected by an active legal hold. Unreviewed messages are retained.
           </span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
@@ -1028,7 +1072,7 @@ function FlaggedMessages({ adminKey, onUnauthorized, onSelectHelper, onCountsCha
       {!loading && !error && items.length === 0 && <div className="admin-empty">No flagged messages.</div>}
       {!loading && items.length > 0 && (
         <div className="admin-table-wrap"><table className="admin-table">
-          <thead><tr><th style={{ width: '40px', textAlign: 'center' }}>#</th><th>Helper</th><th>Session ID</th><th>Message</th><th>Explanation</th><th>Created At</th><th className="col-actions">Status</th></tr></thead>
+          <thead><tr><th style={{ width: '40px', textAlign: 'center' }}>#</th><th>Helper</th><th>Session ID</th><th>Message</th><th>Explanation</th><th>Created At</th><th>Status</th><th className="col-actions">Legal Hold</th></tr></thead>
           <tbody>{sorted.map((item, idx) => {
             const fid = item.flagged_id ?? item.id;
             const isReviewed = item.reviewed || reviewStates[fid] === 'reviewed';
@@ -1052,6 +1096,32 @@ function FlaggedMessages({ adminKey, onUnauthorized, onSelectHelper, onCountsCha
                           {st === 'pending' ? '…' : '✓ Mark Reviewed'}
                         </button>
                   }
+                </td>
+                <td>
+                  {holds[fid] ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                      <span className="admin-badge badge-pending">Protected</span>
+                      <small>{holds[fid].reason}</small>
+                      <button
+                        className="admin-btn-reject"
+                        disabled={holdStates[fid] === 'pending'}
+                        onClick={() => manageLegalHold(fid, true)}
+                      >
+                        {holdStates[fid] === 'pending' ? '…' : 'Release Hold'}
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      className="admin-btn-ghost"
+                      disabled={holdStates[fid] === 'pending'}
+                      onClick={() => manageLegalHold(fid, false)}
+                    >
+                      {holdStates[fid] === 'pending' ? '…' : 'Place Hold'}
+                    </button>
+                  )}
+                  {holdStates[fid] === 'error' && (
+                    <span className="admin-badge badge-error">Failed</span>
+                  )}
                 </td>
               </tr>
             );

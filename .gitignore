@@ -226,3 +226,9 @@ build/
 chroma_db/
 *.index
 .DS_Store
+
+
+# Generated deployment artifacts
+deployment-package/
+sahara-deployment.zip
+*.pre_deployment_prep_*.bak

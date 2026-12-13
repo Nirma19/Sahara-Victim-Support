@@ -9,7 +9,10 @@ from google.genai import errors
 load_dotenv()
 client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
 
-with open("index.json", "r") as f:
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+INDEX_PATH = os.path.join(BASE_DIR, "index.json")
+
+with open(INDEX_PATH, "r", encoding="utf-8") as f:
     CHUNKS = json.load(f)
 
 def cosine_similarity(a, b):

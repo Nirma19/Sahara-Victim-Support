@@ -19,7 +19,7 @@ from retrieval import retrieve
 from risk_classifier import check_risk
 from draft_intent import wants_draft
 from misuse_guard import handle_intent, is_session_paused, get_recovery_progress
-from database import init_db, get_session, Helper, HelperAccount, HelperSession, FlaggedMessage, Feedback, Conversation, Message
+from database import init_db, get_session, Helper, HelperAccount, HelperSession, FlaggedMessage, Feedback, Conversation, Message, FlaggedMessageLegalHold, AdminActionAudit
 from security import hash_password, verify_password, new_token, hash_token, encrypt_text, decrypt_text
 from police import router as police_router
 
@@ -78,19 +78,23 @@ async def add_security_headers(request: Request, call_next):
 RETENTION_DAYS = 180
 
 def purge_old_flagged():
-    """Delete REVIEWED flagged messages older than RETENTION_DAYS.
-    Unreviewed messages and messages from revoked helpers are kept."""
+    """Delete reviewed flagged messages older than RETENTION_DAYS.
+    Keep unreviewed messages, messages from rejected helpers,
+    and messages protected by an active legal hold."""
     cutoff = datetime.now(timezone.utc) - timedelta(days=RETENTION_DAYS)
     deleted = 0
     with get_session() as session:
         rejected_ids = {h.helper_id for h in session.exec(
             select(Helper).where(Helper.status == "rejected")).all()}
+        held_ids = {h.flagged_message_id for h in session.exec(
+            select(FlaggedMessageLegalHold).where(
+                FlaggedMessageLegalHold.active == True)).all()}
         old = session.exec(
             select(FlaggedMessage).where(
                 FlaggedMessage.reviewed == True,
                 FlaggedMessage.created_at < cutoff)).all()
         for entry in old:
-            if entry.helper_id in rejected_ids:
+            if entry.helper_id in rejected_ids or entry.id in held_ids:
                 continue
             session.delete(entry)
             deleted += 1
@@ -196,6 +200,10 @@ class FeedbackRequest(BaseModel):
     session_id: str
     rating: int
     comment: str = None
+
+
+class LegalHoldRequest(BaseModel):
+    reason: str
 
 def call_gemini_simple(contents_list):
     """For raw (non-JSON) calls like vision safety-checks and transcription."""
@@ -460,6 +468,12 @@ def validate_application(req):
 
 @app.post("/api/helper/apply")
 def apply_as_helper(request: HelperApplicationRequest, http_request: Request):
+    client_ip = http_request.client.host if http_request.client else "unknown"
+    if rate_limited(f"helper-apply-ip:{client_ip}", 5, 60 * 60):
+        raise HTTPException(
+            status_code=429,
+            detail="Too many applications from this network. Please try again later.",
+        )
     validate_application(request)
     helper_id = str(uuid.uuid4())
     with get_session() as session:
@@ -507,6 +521,30 @@ MAX_FAILED_LOGINS = 5
 LOGIN_WINDOW_SECONDS = 15 * 60
 SESSION_SECONDS = 8 * 60 * 60
 
+# Striped locks serialize attempts for the same username without blocking
+# password verification for unrelated usernames.
+HELPER_LOGIN_LOCKS = [threading.Lock() for _ in range(64)]
+FAILED_LOGINS_LOCK = threading.Lock()
+FAILED_LOGIN_CLEANUP_INTERVAL_SECONDS = 300
+FAILED_LOGIN_RETENTION_SECONDS = 24 * 60 * 60
+FAILED_LOGIN_CLEANUP_STATE = {"last": 0.0}
+
+
+def _cleanup_failed_helper_logins(now):
+    last = FAILED_LOGIN_CLEANUP_STATE["last"]
+    if now - last < FAILED_LOGIN_CLEANUP_INTERVAL_SECONDS:
+        return
+
+    cutoff = now - FAILED_LOGIN_RETENTION_SECONDS
+    for username, timestamps in list(FAILED_LOGINS.items()):
+        recent = [stamp for stamp in timestamps if stamp > cutoff]
+        if recent:
+            FAILED_LOGINS[username] = recent
+        else:
+            FAILED_LOGINS.pop(username, None)
+
+    FAILED_LOGIN_CLEANUP_STATE["last"] = now
+
 class HelperLoginRequest(BaseModel):
     username: str
     password: str
@@ -525,27 +563,67 @@ def require_helper(authorization: str = Header(None)):
             raise HTTPException(status_code=403, detail="This helper account is not active.")
         return helper.helper_id
 
-def authenticate_helper(username, password):
-    """Returns (helper_id, status). Raises 401 for bad credentials, 429 after too many tries."""
-    now = time.time()
+def authenticate_helper(username, password, count_failures=True):
+    """Returns (helper_id, status); optionally tracks failed login attempts."""
     key = username.strip().lower()
-    attempts = [t for t in FAILED_LOGINS.get(key, []) if now - t < LOGIN_WINDOW_SECONDS]
-    if len(attempts) >= MAX_FAILED_LOGINS:
-        raise HTTPException(status_code=429, detail="Too many failed attempts. Try again in 15 minutes.")
-    with get_session() as session:
-        account = session.exec(select(HelperAccount).where(HelperAccount.username == key)).first()
-        helper = None
-        if account:
-            helper = session.exec(select(Helper).where(Helper.helper_id == account.helper_id)).first()
-        if not (helper and verify_password(password, account.password_hash)):
-            attempts.append(now)
-            FAILED_LOGINS[key] = attempts
-            raise HTTPException(status_code=401, detail="Invalid username or password.")
-        FAILED_LOGINS.pop(key, None)
-        return helper.helper_id, helper.status
+    username_lock = HELPER_LOGIN_LOCKS[hash(key) % len(HELPER_LOGIN_LOCKS)]
+
+    with username_lock:
+        now = time.time()
+
+        if count_failures:
+            with FAILED_LOGINS_LOCK:
+                _cleanup_failed_helper_logins(now)
+                attempts = [
+                    stamp for stamp in FAILED_LOGINS.get(key, [])
+                    if now - stamp < LOGIN_WINDOW_SECONDS
+                ]
+                if len(attempts) >= MAX_FAILED_LOGINS:
+                    raise HTTPException(
+                        status_code=429,
+                        detail="Too many failed attempts. Try again in 15 minutes.",
+                    )
+
+        with get_session() as session:
+            account = session.exec(
+                select(HelperAccount).where(HelperAccount.username == key)
+            ).first()
+            helper = None
+            if account:
+                helper = session.exec(
+                    select(Helper).where(Helper.helper_id == account.helper_id)
+                ).first()
+
+            if not (helper and verify_password(password, account.password_hash)):
+                if count_failures:
+                    with FAILED_LOGINS_LOCK:
+                        now = time.time()
+                        _cleanup_failed_helper_logins(now)
+                        attempts = [
+                            stamp for stamp in FAILED_LOGINS.get(key, [])
+                            if now - stamp < LOGIN_WINDOW_SECONDS
+                        ]
+                        attempts.append(now)
+                        FAILED_LOGINS[key] = attempts
+                raise HTTPException(
+                    status_code=401,
+                    detail="Invalid username or password.",
+                )
+
+            if count_failures:
+                with FAILED_LOGINS_LOCK:
+                    FAILED_LOGINS.pop(key, None)
+
+            return helper.helper_id, helper.status
 
 @app.post("/api/helper/login")
 def helper_login(request: HelperLoginRequest, http_request: Request):
+    client_ip = http_request.client.host if http_request.client else "unknown"
+    if rate_limited(f"helper-login-ip:{client_ip}", 20, 60):
+        raise HTTPException(
+            status_code=429,
+            detail="Too many login attempts from this network. Please wait a minute.",
+        )
     helper_id, status = authenticate_helper(request.username, request.password)
     if status != "verified":
         raise HTTPException(status_code=403, detail=f"Your application is not approved yet (status: {status}).")
@@ -575,8 +653,17 @@ def helper_logout(authorization: str = Header(None)):
     return {"status": "logged out"}
 
 @app.post("/api/helper/status")
-def helper_status(request: HelperLoginRequest):
-    _helper_id, status = authenticate_helper(request.username, request.password)
+def helper_status(request: HelperLoginRequest, http_request: Request):
+    client_ip = http_request.client.host if http_request.client else "unknown"
+    if rate_limited(f"helper-status-ip:{client_ip}", 60, 60):
+        raise HTTPException(
+            status_code=429,
+            detail="Too many status checks from this network. Please try again shortly.",
+        )
+    # Status polling has its own IP limit and does not consume login lockout attempts.
+    _helper_id, status = authenticate_helper(
+        request.username, request.password, count_failures=False
+    )
     return {"status": status}
 
 # ---------- Private conversations (victim <-> verified helper) ----------
@@ -1209,6 +1296,112 @@ def helper_message(request: HelperMessageRequest, auth_helper_id: str = Depends(
 def get_flagged_messages(admin: bool = Depends(require_admin)):
     with get_session() as session:
         return session.exec(select(FlaggedMessage)).all()
+
+@app.get("/api/admin/flagged-message-holds")
+def get_flagged_message_holds(admin: bool = Depends(require_admin)):
+    with get_session() as session:
+        holds = session.exec(
+            select(FlaggedMessageLegalHold).where(
+                FlaggedMessageLegalHold.active == True
+            )
+        ).all()
+        return [
+            {
+                "flagged_message_id": hold.flagged_message_id,
+                "reason": hold.hold_reason,
+                "placed_at": hold.placed_at,
+            }
+            for hold in holds
+        ]
+
+
+@app.post("/api/admin/flagged-messages/{flagged_id}/legal-hold")
+def place_flagged_message_hold(
+    flagged_id: int,
+    request: LegalHoldRequest,
+    admin: bool = Depends(require_admin),
+):
+    reason = request.reason.strip()
+    if not reason or len(reason) > 500:
+        raise HTTPException(
+            status_code=400,
+            detail="A reason of 1–500 characters is required.",
+        )
+
+    with get_session() as session:
+        entry = session.get(FlaggedMessage, flagged_id)
+        if not entry:
+            raise HTTPException(status_code=404, detail="Flagged message not found")
+
+        hold = session.exec(
+            select(FlaggedMessageLegalHold).where(
+                FlaggedMessageLegalHold.flagged_message_id == flagged_id
+            )
+        ).first()
+
+        if hold and hold.active:
+            raise HTTPException(status_code=409, detail="An active legal hold already exists")
+
+        if hold:
+            hold.active = True
+            hold.hold_reason = reason
+            hold.placed_at = time.time()
+            hold.released_at = None
+            hold.release_reason = None
+        else:
+            hold = FlaggedMessageLegalHold(
+                flagged_message_id=flagged_id,
+                hold_reason=reason,
+            )
+
+        session.add(hold)
+        session.add(AdminActionAudit(
+            flagged_message_id=flagged_id,
+            action_type="legal_hold_placed",
+            reason=reason,
+        ))
+        session.commit()
+
+    return {"flagged_message_id": flagged_id, "active": True}
+
+
+@app.post("/api/admin/flagged-messages/{flagged_id}/legal-hold/release")
+def release_flagged_message_hold(
+    flagged_id: int,
+    request: LegalHoldRequest,
+    admin: bool = Depends(require_admin),
+):
+    reason = request.reason.strip()
+    if not reason or len(reason) > 500:
+        raise HTTPException(
+            status_code=400,
+            detail="A reason of 1–500 characters is required.",
+        )
+
+    with get_session() as session:
+        hold = session.exec(
+            select(FlaggedMessageLegalHold).where(
+                FlaggedMessageLegalHold.flagged_message_id == flagged_id
+            )
+        ).first()
+
+        if not hold or not hold.active:
+            raise HTTPException(status_code=409, detail="No active legal hold exists")
+
+        hold.active = False
+        hold.released_at = time.time()
+        hold.release_reason = reason
+
+        session.add(hold)
+        session.add(AdminActionAudit(
+            flagged_message_id=flagged_id,
+            action_type="legal_hold_released",
+            reason=reason,
+        ))
+        session.commit()
+
+    return {"flagged_message_id": flagged_id, "active": False}
+
 
 @app.post("/api/admin/purge-old")
 def admin_purge_old(admin: bool = Depends(require_admin)):

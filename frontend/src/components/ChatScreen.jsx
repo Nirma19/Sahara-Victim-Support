@@ -1,6 +1,14 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Send, Mic, MicOff, Image, Paperclip, AlertTriangle, BookOpen, Sparkles, Loader2, Info } from 'lucide-react';
 
+const createMessageId = () => {
+  if (globalThis.crypto?.randomUUID) {
+    return globalThis.crypto.randomUUID();
+  }
+
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+};
+
 export default function ChatScreen({ sessionId }) {
   const [messages, setMessages] = useState([
     {
@@ -241,7 +249,7 @@ export default function ChatScreen({ sessionId }) {
     if (isPaused && (!textToSend.trim() || imageFile)) return;
     if (!textToSend.trim() && !imageFile) return;
 
-    const userMsgId = Date.now().toString();
+    const userMsgId = createMessageId();
     const newMsg = {
       id: userMsgId,
       sender: 'user',
@@ -308,7 +316,7 @@ export default function ChatScreen({ sessionId }) {
       }
 
       const aiMsg = {
-        id: (Date.now() + 1).toString(),
+        id: createMessageId(),
         sender: 'ai',
         text: resData.reply || resData.error || 'No response received.',
         sources: resData.sources || [],
@@ -321,7 +329,7 @@ export default function ChatScreen({ sessionId }) {
       setMessages((prev) => [
         ...prev,
         {
-          id: Date.now().toString(),
+          id: createMessageId(),
           sender: 'ai',
           text: 'Error communicating with server. Please check connection and try again.',
           sources: [],
@@ -337,7 +345,7 @@ export default function ChatScreen({ sessionId }) {
     if (!mountedRef.current || isPausedRef.current) return;
     chatStatusVersionRef.current += 1;
     setLoading(true);
-    const audioMsgId = Date.now().toString();
+    const audioMsgId = createMessageId();
     setMessages((prev) => [
       ...prev,
       { id: audioMsgId, sender: 'user', text: '🎤 [Voice Audio Message Recorded]' }
@@ -373,7 +381,7 @@ export default function ChatScreen({ sessionId }) {
       setMessages((prev) => [
         ...prev,
         {
-          id: (Date.now() + 1).toString(),
+          id: createMessageId(),
           sender: 'ai',
           text: resData.reply || resData.error || 'Audio processed.',
           transcript: resData.transcript || null,
@@ -385,7 +393,7 @@ export default function ChatScreen({ sessionId }) {
       if (!mountedRef.current) return;
       setMessages((prev) => [
         ...prev,
-        { id: Date.now().toString(), sender: 'ai', text: 'Failed to transcribe audio recording.' }
+        { id: createMessageId(), sender: 'ai', text: 'Failed to transcribe audio recording.' }
       ]);
     } finally {
       if (mountedRef.current) setLoading(false);

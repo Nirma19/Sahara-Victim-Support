@@ -35,6 +35,25 @@ class FlaggedMessage(SQLModel, table=True):
     reviewed: bool = False
     created_at: datetime = Field(default_factory=utc_now)
 
+class FlaggedMessageLegalHold(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    flagged_message_id: int = Field(unique=True, index=True)
+    active: bool = Field(default=True, index=True)
+    hold_reason: str
+    placed_at: float = Field(default_factory=time.time)
+    released_at: Optional[float] = None
+    release_reason: Optional[str] = None
+
+
+class AdminActionAudit(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    flagged_message_id: int = Field(index=True)
+    action_type: str = Field(index=True)
+    reason: str
+    actor_role: str = Field(default="general_admin", index=True)
+    timestamp: float = Field(default_factory=time.time, index=True)
+
+
 class Feedback(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     helper_id: str

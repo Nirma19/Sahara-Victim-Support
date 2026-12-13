@@ -57,6 +57,10 @@ LOGIN_KEY_LOCKS = [threading.Lock() for _ in range(64)]
 LOGIN_CLEANUP_INTERVAL_SECONDS = 5 * 60
 LOGIN_CLEANUP_STATE = {"last": 0}
 RATE_EVENTS = {}
+RATE_LOCK = threading.Lock()
+RATE_CLEANUP_INTERVAL_SECONDS = 300
+RATE_EVENT_RETENTION_SECONDS = 24 * 60 * 60
+RATE_CLEANUP_STATE = {"last": 0.0}
 POLICE_ADMIN_API_KEY = os.environ.get("POLICE_ADMIN_API_KEY", "")
 LAST_AI_ERROR: ContextVar[str] = ContextVar("LAST_AI_ERROR", default="")
 MODEL = os.environ.get("ADVISOR_MODEL", "gemini-flash-latest")
@@ -103,7 +107,7 @@ def embed_query(text):
         except Exception as e:
             last_error = e
             LAST_AI_ERROR.set(str(e))
-            logger.warning(f"Embedding failed (attempt {attempt + 1}): {str(e)[:200]}")
+            logger.warning("Embedding failed (attempt %s; %s)", attempt + 1, type(e).__name__)
             if attempt < 2:
                 time.sleep(5)
     raise RuntimeError(f"Embedding failed: {str(last_error)[:200]}")
@@ -147,7 +151,7 @@ def call_one_model(model_name, prompt, schema, attempts):
             return None
         except Exception as e:
             LAST_AI_ERROR.set(str(e))
-            logger.warning(f"Gemini call failed (attempt {attempt + 1}): {str(e)[:200]}")
+            logger.warning("Gemini call failed (attempt %s; %s)", attempt + 1, type(e).__name__)
             if "PerDay" in str(e) or "per day" in str(e).lower():
                 return None  # a daily limit will not clear by retrying
             if attempt < attempts - 1:
@@ -184,15 +188,35 @@ def call_structured(prompt, schema):
     return None
 
 
+def _cleanup_rate_events(now):
+    if now - RATE_CLEANUP_STATE["last"] < RATE_CLEANUP_INTERVAL_SECONDS:
+        return
+
+    cutoff = now - RATE_EVENT_RETENTION_SECONDS
+    for event_key, timestamps in list(RATE_EVENTS.items()):
+        recent = [stamp for stamp in timestamps if stamp > cutoff]
+        if recent:
+            RATE_EVENTS[event_key] = recent
+        else:
+            RATE_EVENTS.pop(event_key, None)
+
+    RATE_CLEANUP_STATE["last"] = now
+
+
 def rate_ok(key, limit, window_seconds):
     now = time.time()
-    events = [t for t in RATE_EVENTS.get(key, []) if now - t < window_seconds]
-    if len(events) >= limit:
+    with RATE_LOCK:
+        _cleanup_rate_events(now)
+        events = [
+            stamp for stamp in RATE_EVENTS.get(key, [])
+            if now - stamp < window_seconds
+        ]
+        if len(events) >= limit:
+            RATE_EVENTS[key] = events
+            return False
+        events.append(now)
         RATE_EVENTS[key] = events
-        return False
-    events.append(now)
-    RATE_EVENTS[key] = events
-    return True
+        return True
 
 
 def clean_facts(text):
@@ -719,7 +743,7 @@ def advise(request: AdviseRequest, officer_id: str = Depends(require_officer)):
     try:
         numbers = search_sections(facts, k=10)
     except Exception as e:
-        logger.warning(f"Section search failed: {e}")
+        logger.warning("Section search failed (%s)", type(e).__name__)
         raise busy()
     t_gen = time.time()
     result = call_structured(build_advise_prompt(facts, numbers), ADVISE_SCHEMA)
@@ -778,7 +802,7 @@ def check_section(request: CheckRequest, officer_id: str = Depends(require_offic
     try:
         others = [n for n in search_sections(facts, k=8) if n != request.section][:6]
     except Exception as e:
-        logger.warning(f"Section search failed: {e}")
+        logger.warning("Section search failed (%s)", type(e).__name__)
         raise busy()
     result = call_structured(build_check_prompt(facts, request.section, others), CHECK_SCHEMA)
     if result is None:
