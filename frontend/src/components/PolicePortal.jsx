@@ -1021,6 +1021,8 @@ function OfficerAccountSettings({ token, onAuthLost, onUsernameUpdated }) {
   const [currentPassword, setCurrentPassword] = useState('');
   const [username, setUsername] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -1088,14 +1090,24 @@ function OfficerAccountSettings({ token, onAuthLost, onUsernameUpdated }) {
   return (
     <div className="glass-card" style={{ padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
       <div style={{ fontWeight: 750, color: 'var(--text-primary)' }}>Account settings</div>
-      <input
-        type="password"
-        value={currentPassword}
-        onChange={(e) => { setCurrentPassword(e.target.value); setError(''); }}
-        placeholder="Current password (required)"
-        autoComplete="current-password"
-        style={inputStyle}
-      />
+      <div style={{ position: 'relative' }}>
+        <input
+          type={showCurrentPassword ? 'text' : 'password'}
+          value={currentPassword}
+          onChange={(e) => { setCurrentPassword(e.target.value); setError(''); }}
+          placeholder="Current password (required)"
+          autoComplete="current-password"
+          style={{ ...inputStyle, paddingRight: '2.75rem' }}
+        />
+        <button type="button"
+          onClick={() => setShowCurrentPassword((s) => !s)}
+          aria-label={showCurrentPassword ? 'Hide current password' : 'Show current password'}
+          title={showCurrentPassword ? 'Hide password' : 'Show password'}
+          style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', padding: 4 }}
+        >
+          {showCurrentPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+        </button>
+      </div>
       <input
         type="text"
         value={username}
@@ -1105,14 +1117,24 @@ function OfficerAccountSettings({ token, onAuthLost, onUsernameUpdated }) {
         spellCheck={false}
         style={inputStyle}
       />
-      <input
-        type="password"
-        value={newPassword}
-        onChange={(e) => { setNewPassword(e.target.value); setError(''); }}
-        placeholder="New password (optional)"
-        autoComplete="new-password"
-        style={inputStyle}
-      />
+      <div style={{ position: 'relative' }}>
+        <input
+          type={showNewPassword ? 'text' : 'password'}
+          value={newPassword}
+          onChange={(e) => { setNewPassword(e.target.value); setError(''); }}
+          placeholder="New password (optional)"
+          autoComplete="new-password"
+          style={{ ...inputStyle, paddingRight: '2.75rem' }}
+        />
+        <button type="button"
+          onClick={() => setShowNewPassword((s) => !s)}
+          aria-label={showNewPassword ? 'Hide new password' : 'Show new password'}
+          title={showNewPassword ? 'Hide password' : 'Show password'}
+          style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', padding: 4 }}
+        >
+          {showNewPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+        </button>
+      </div>
       <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
         Username: 4–30 lowercase letters, numbers, dots or underscores. Password: 10–100 characters. Changing your password ends all active sessions.
       </div>

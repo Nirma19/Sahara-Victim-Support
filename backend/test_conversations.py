@@ -4,10 +4,25 @@ Run from the backend folder (server running, demo data freshly reset):
     python test_conversations.py
 """
 import sys
+import os
+import getpass
 import httpx
 
+from database import engine
+
+# Safety: this integration test creates and deletes conversations.
+# Never run it against the configured PostgreSQL production database.
+if engine.dialect.name != "sqlite":
+    sys.exit(
+        "SAFETY STOP: test_conversations.py only runs with SQLite. "
+        "Use an isolated SQLite database and matching backend server."
+    )
+
 BASE = "http://127.0.0.1:8000"
-USERNAME, PASSWORD = "demo_legal", "DemoHelper#2026"
+USERNAME = os.getenv("CONVERSATION_TEST_USERNAME", "conversation_test")
+PASSWORD = os.getenv("CONVERSATION_TEST_PASSWORD") or getpass.getpass(
+    "Disposable conversation-test password: "
+)
 client = httpx.Client(base_url=BASE, timeout=90)
 failures = 0
 

@@ -4,7 +4,12 @@ from typing import Optional
 from datetime import datetime, timezone
 from sqlmodel import SQLModel, Field, create_engine, Session
 from pathlib import Path
+import os
+from sqlalchemy import inspect
 from sqlalchemy.engine import URL
+from dotenv import load_dotenv
+
+load_dotenv()
 
 def utc_now():
     return datetime.now(timezone.utc)
@@ -153,54 +158,82 @@ class PoliceRecordLegalHold(SQLModel, table=True):
     release_reason: Optional[str] = Field(default=None)
 
 DATABASE_PATH = Path(__file__).resolve().with_name("sahara.db")
-DATABASE_URL = URL.create("sqlite", database=str(DATABASE_PATH))
 
-engine = create_engine(
-    DATABASE_URL,
-    connect_args={"check_same_thread": False},
+# Local development defaults to SQLite. Hosted environments can supply DATABASE_URL.
+_raw_database_url = os.getenv("DATABASE_URL", "").strip()
+
+if _raw_database_url.startswith("postgres://"):
+    _raw_database_url = _raw_database_url.replace(
+        "postgres://", "postgresql+psycopg://", 1
+    )
+elif _raw_database_url.startswith("postgresql://"):
+    _raw_database_url = _raw_database_url.replace(
+        "postgresql://", "postgresql+psycopg://", 1
+    )
+
+DATABASE_URL = (
+    _raw_database_url
+    if _raw_database_url
+    else URL.create("sqlite", database=str(DATABASE_PATH))
 )
 
-def migrate_helper_activity_columns(target_engine):
-    """Safely add helper activity columns to an existing SQLite database."""
-    new_columns = {
-        "last_login_ip": "VARCHAR",
-        "last_login_at": "FLOAT",
-        "last_chat_ip": "VARCHAR",
-        "last_chat_at": "FLOAT",
+if str(DATABASE_URL).startswith("sqlite"):
+    engine = create_engine(
+        DATABASE_URL,
+        connect_args={"check_same_thread": False},
+    )
+else:
+    engine = create_engine(
+        DATABASE_URL,
+        pool_pre_ping=True,
+        pool_recycle=300,
+    )
+
+
+def _add_missing_columns(target_engine, table_name, new_columns):
+    """Add missing columns using SQLAlchemy inspection, for SQLite or PostgreSQL."""
+    inspector = inspect(target_engine)
+
+    if not inspector.has_table(table_name):
+        raise RuntimeError(
+            f"{table_name.capitalize()} table does not exist; refusing migration."
+        )
+
+    existing = {
+        column["name"] for column in inspector.get_columns(table_name)
     }
 
     with target_engine.begin() as connection:
-        existing = {
-            row[1]
-            for row in connection.exec_driver_sql("PRAGMA table_info('helper')")
-        }
-        if not existing:
-            raise RuntimeError("Helper table does not exist; refusing migration.")
-
         for column, column_type in new_columns.items():
             if column not in existing:
                 connection.exec_driver_sql(
-                    f"ALTER TABLE helper ADD COLUMN {column} {column_type}"
+                    f"ALTER TABLE {table_name} ADD COLUMN {column} {column_type}"
                 )
 
 
+def migrate_helper_activity_columns(target_engine):
+    """Safely add helper activity columns without changing existing data."""
+    _add_missing_columns(
+        target_engine,
+        "helper",
+        {
+            "last_login_ip": "VARCHAR",
+            "last_login_at": "FLOAT",
+            "last_chat_ip": "VARCHAR",
+            "last_chat_at": "FLOAT",
+        },
+    )
 
 
 def migrate_officer_approval_column(target_engine):
-    """Add approval status without changing the status of existing officers."""
-    with target_engine.begin() as connection:
-        existing = {
-            row[1]
-            for row in connection.exec_driver_sql("PRAGMA table_info('officer')")
-        }
-        if not existing:
-            raise RuntimeError("Officer table does not exist; refusing migration.")
-
-        if "approval_status" not in existing:
-            connection.exec_driver_sql(
-                "ALTER TABLE officer ADD COLUMN "
-                "approval_status VARCHAR NOT NULL DEFAULT 'approved'"
-            )
+    """Add approval status while preserving existing officers as approved."""
+    _add_missing_columns(
+        target_engine,
+        "officer",
+        {
+            "approval_status": "VARCHAR NOT NULL DEFAULT 'approved'",
+        },
+    )
 
 
 def init_db():

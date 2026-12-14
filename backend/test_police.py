@@ -17,7 +17,16 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from sqlmodel import select
-from database import get_session, Officer, OfficerSession
+from database import engine, get_session, Officer, OfficerSession
+
+# Safety: this integration suite sends requests to a running server and
+# creates temporary records. Never allow it to run against PostgreSQL.
+if engine.dialect.name != "sqlite":
+    sys.exit(
+        "SAFETY STOP: test_police.py only runs with SQLite. "
+        "The configured database is not SQLite. "
+        "Use an isolated SQLite test database and matching backend server."
+    )
 
 BASE = "http://127.0.0.1:8000"
 USERNAME = (

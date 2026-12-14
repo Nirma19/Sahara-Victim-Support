@@ -22,7 +22,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from google import genai
 from google.genai import errors, types
 from pydantic import BaseModel
-from sqlalchemy import update
+from sqlalchemy import update, text
 from sqlalchemy.exc import OperationalError, IntegrityError
 from sqlmodel import select
 
@@ -928,15 +928,28 @@ _BUSY_DETAIL = "Database is busy processing a concurrent update. Please retry."
 
 
 def _is_busy_or_locked(exc: OperationalError) -> bool:
-    """Recognize SQLite contention without classifying unrelated DB errors as 409."""
+    """Recognize SQLite and PostgreSQL transaction contention."""
     orig = getattr(exc, "orig", None)
+
+    # PostgreSQL SQLSTATE values:
+    # 55P03 = lock not available / lock timeout
+    # 40P01 = deadlock detected
+    # 40001 = serialization failure
+    sqlstate = (
+        getattr(orig, "sqlstate", None)
+        or getattr(orig, "pgcode", None)
+    )
+    if sqlstate in {"55P03", "40P01", "40001"}:
+        return True
+
+    # SQLite busy/locked error codes.
     code = getattr(orig, "sqlite_errorcode", None)
     if isinstance(code, int):
         base_code = code & 0xFF
         if base_code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
             return True
 
-    # Compatibility fallback for SQLite/Python builds that do not expose error codes.
+    # Compatibility fallback for SQLite/Python builds without error codes.
     message = str(orig or exc).strip().lower()
     return message in {
         "database is locked",
@@ -948,10 +961,26 @@ def _is_busy_or_locked(exc: OperationalError) -> bool:
 
 
 def begin_immediate(session):
-    """Acquire the SQLite write reservation before reading workflow state."""
+    """Acquire the appropriate write/workflow lock for the active database."""
     try:
-        session.connection().exec_driver_sql("PRAGMA busy_timeout = 5000")
-        session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        dialect = session.get_bind().dialect.name
+
+        if dialect == "sqlite":
+            # Preserve the existing SQLite concurrency behavior.
+            session.connection().exec_driver_sql("PRAGMA busy_timeout = 5000")
+            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+
+        elif dialect == "postgresql":
+            # One transaction-scoped lock serializes all six deletion/hold workflows.
+            # PostgreSQL releases it automatically on commit or rollback.
+            session.execute(text("SET LOCAL lock_timeout = '5s'"))
+            session.execute(text("SELECT pg_advisory_xact_lock(741852963)"))
+
+        else:
+            raise RuntimeError(
+                f"Unsupported database dialect for deletion workflows: {dialect}"
+            )
+
     except OperationalError as exc:
         session.rollback()
         if _is_busy_or_locked(exc):
@@ -961,10 +990,10 @@ def begin_immediate(session):
 
 @contextmanager
 def immediate_transaction(session):
-    """One transaction boundary for every deletion/hold mutation.
+    """One atomic transaction boundary for every deletion/hold mutation.
 
-    The whole route body, including flush/commit, is covered. Any exception rolls
-    back all state and audit changes. SQLite contention is returned as HTTP 409.
+    SQLite uses BEGIN IMMEDIATE. PostgreSQL uses a transaction-scoped advisory
+    lock. Both cover the route body, audit changes, and commit.
     """
     try:
         begin_immediate(session)
