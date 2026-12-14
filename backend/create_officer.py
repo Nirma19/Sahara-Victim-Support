@@ -20,7 +20,11 @@ init_db()
 
 if "--demo" in sys.argv:
     username, name, station, rank = "demo_officer", "Demo Officer", "Demo Police Station", "Sub-Inspector"
-    password = "***REMOVED***"
+    password = getpass.getpass("Set demo officer password: ")
+    if not (10 <= len(password) <= 100):
+        sys.exit("Password must be between 10 and 100 characters.")
+    if getpass.getpass("Confirm demo officer password: ") != password:
+        sys.exit("Passwords do not match.")
 else:
     username = input("Username (4 to 30 letters, digits, _ or .): ").strip().lower()
     if not re.fullmatch(r"[a-z0-9_.]{4,30}", username):
@@ -54,6 +58,4 @@ with get_session() as session:
 
 print("Officer account created.")
 print(f"Officer ID: {officer_id}")
-if "--demo" in sys.argv:
-    print("Demo password: ***REMOVED***")
 print("Give the Officer ID to the assigned officer. Keep the password private.")
