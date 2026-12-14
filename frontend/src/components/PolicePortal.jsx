@@ -1,3 +1,4 @@
+import { apiFetch } from '../api.js';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   LockKeyhole, LogOut, Eye, EyeOff, Loader2, AlertTriangle, Scale,
@@ -61,7 +62,7 @@ async function api(path, { method = 'GET', token, body, timeoutMs = 200000 } = {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(path, {
+    const res = await apiFetch(path, {
       method,
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,

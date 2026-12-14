@@ -1,3 +1,4 @@
+import { apiFetch } from '../api.js';
 import React, { useState, useRef, useEffect } from 'react';
 import { Send, Mic, MicOff, Image, Paperclip, AlertTriangle, BookOpen, Sparkles, Loader2, Info } from 'lucide-react';
 
@@ -53,7 +54,7 @@ export default function ChatScreen({ sessionId }) {
     if (!sessionId) return;
     let cancelled = false;
     const requestVersion = chatStatusVersionRef.current;
-    fetch(`/api/chat-status?session_id=${encodeURIComponent(sessionId)}`)
+    apiFetch(`/api/chat-status?session_id=${encodeURIComponent(sessionId)}`)
       .then((response) => response.ok ? response.json() : null)
       .then((data) => {
         if (!cancelled && requestVersion === chatStatusVersionRef.current && data) {
@@ -273,7 +274,7 @@ export default function ChatScreen({ sessionId }) {
         formData.append('message', textToSend);
         formData.append('session_id', sessionId);
 
-        const response = await fetch('/api/chat-with-image', {
+        const response = await apiFetch('/api/chat-with-image', {
           method: 'POST',
           body: formData,
         });
@@ -288,7 +289,7 @@ export default function ChatScreen({ sessionId }) {
           .slice(-6)
           .join('\n');
 
-        const response = await fetch('/api/chat', {
+        const response = await apiFetch('/api/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -356,7 +357,7 @@ export default function ChatScreen({ sessionId }) {
       formData.append('file', audioBlob, 'recording.webm');
       formData.append('session_id', sessionId);
 
-      const response = await fetch('/api/chat-with-audio', {
+      const response = await apiFetch('/api/chat-with-audio', {
         method: 'POST',
         body: formData,
       });

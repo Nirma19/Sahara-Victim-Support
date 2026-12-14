@@ -1,3 +1,4 @@
+import { apiFetch } from '../api.js';
 import React, { useState, useContext } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -86,7 +87,7 @@ function StartConversationModal({ helper, onClose }) {
     setSending(true);
     setSendError('');
     try {
-      const res = await fetch('/api/conversations/start', {
+      const res = await apiFetch('/api/conversations/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -448,7 +449,7 @@ export default function HelperDirectoryScreen() {
   const fetchHelpers = async () => {
     setLoading(true);
     try {
-      const res  = await fetch('/api/helpers');
+      const res  = await apiFetch('/api/helpers');
       const data = await res.json();
       setHelpers(data || []);
     } catch (err) {

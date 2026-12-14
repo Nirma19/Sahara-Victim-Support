@@ -1,3 +1,4 @@
+import { apiFetch } from '../api.js';
 import React, { useState, useContext, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -26,7 +27,7 @@ function detailText(detail, fallback) {
 }
 
 async function postJson(path, body) {
-  const res = await fetch(path, {
+  const res = await apiFetch(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),

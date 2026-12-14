@@ -1,3 +1,4 @@
+import { apiFetch } from '../api.js';
 import React, { useState } from 'react';
 import { FileText, Sparkles, Copy, Download, CheckCircle2, ShieldCheck, AlertCircle, FileCheck, Loader2, HelpCircle } from 'lucide-react';
 
@@ -30,7 +31,7 @@ export default function DraftGeneratorScreen({ sessionId }) {
     const promptMessage = `Incident category: ${incidentType}. Date/time/location: ${dateLocation || 'Not specified'}. What happened: ${narrative}. Evidence available: ${evidenceList || 'None specified'}. Please write this as a formal complaint.`;
 
     try {
-      const response = await fetch('/api/chat', {
+      const response = await apiFetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -87,7 +88,7 @@ export default function DraftGeneratorScreen({ sessionId }) {
     setVerificationResult(null);
 
     try {
-      const response = await fetch('/api/verify-claim', {
+      const response = await apiFetch('/api/verify-claim', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ claim: claimToVerify }),

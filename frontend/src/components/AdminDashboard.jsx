@@ -1,9 +1,10 @@
+import { apiFetch } from '../api.js';
 import React, { useState, useEffect, useCallback } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 
-// ─── Shared admin fetch (relative path → Vite proxy) ──────────────────────────
+// ─── Shared admin fetch using the configured API base URL ────────────────────
 async function adminFetch(path, adminKey, options = {}) {
-  const res = await fetch(path, {
+  const res = await apiFetch(path, {
     ...options,
     headers: {
       'Content-Type': 'application/json',

@@ -1,3 +1,4 @@
+import { apiFetch } from '../api.js';
 import React, { useState, useMemo, useEffect } from 'react';
 import { Eye, EyeOff, Loader2, AlertTriangle, LockKeyhole, Download, RefreshCw } from 'lucide-react';
 
@@ -71,7 +72,7 @@ async function fetchRecords(key) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30000);
   try {
-    const res = await fetch('/api/admin/police-records', {
+    const res = await apiFetch('/api/admin/police-records', {
       headers: { 'X-Admin-Key': key },
       signal: controller.signal,
     });
@@ -187,7 +188,7 @@ function DeletionRequests({ adminKey, onLock }) {
       const query = statusFilter === 'all'
         ? ''
         : `?status=${encodeURIComponent(statusFilter)}`;
-      const res = await fetch(`/api/admin/police/deletion-requests${query}`, {
+      const res = await apiFetch(`/api/admin/police/deletion-requests${query}`, {
         headers: { 'X-Admin-Key': adminKey },
         signal,
       });
@@ -235,7 +236,7 @@ function DeletionRequests({ adminKey, onLock }) {
     setSuccess('');
 
     try {
-      const res = await fetch(
+      const res = await apiFetch(
         `/api/admin/police/deletion-requests/${encodeURIComponent(request.request_id)}/review`,
         {
           method: 'POST',
@@ -480,7 +481,7 @@ function DirectDeletion({ adminKey, records, onLock, onRefresh }) {
     setError('');
 
     try {
-      const res = await fetch(
+      const res = await apiFetch(
         '/api/admin/police/deletion-requests?status=approved',
         {
           headers: { 'X-Admin-Key': adminKey },
@@ -532,7 +533,7 @@ function DirectDeletion({ adminKey, records, onLock, onRefresh }) {
     setSuccess('');
 
     try {
-      const res = await fetch(
+      const res = await apiFetch(
         `/api/admin/police/records/${encodeURIComponent(recordId)}/initiate-deletion`,
         {
           method: 'POST',
@@ -581,7 +582,7 @@ function DirectDeletion({ adminKey, records, onLock, onRefresh }) {
     setSuccess('');
 
     try {
-      const res = await fetch(
+      const res = await apiFetch(
         `/api/admin/police/deletion-requests/${encodeURIComponent(request.request_id)}/confirm-deletion`,
         {
           method: 'POST',
@@ -827,7 +828,7 @@ function LegalHolds({ adminKey, records, onLock, onRefresh }) {
         ? `/api/admin/police/records/${encodeURIComponent(record.record_id)}/release-legal-hold`
         : `/api/admin/police/records/${encodeURIComponent(record.record_id)}/legal-hold`;
 
-      const res = await fetch(endpoint, {
+      const res = await apiFetch(endpoint, {
         method: 'POST',
         headers: {
           'X-Admin-Key': adminKey,
@@ -972,7 +973,7 @@ function AuditHistory({ adminKey, onLock }) {
       setLoading(true);
       setError('');
       try {
-        const res = await fetch(
+        const res = await apiFetch(
           `/api/admin/police/audits?limit=${limit}&offset=${offset}`,
           {
             headers: { 'X-Admin-Key': adminKey },

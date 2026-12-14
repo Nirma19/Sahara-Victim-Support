@@ -1,3 +1,4 @@
+import { apiFetch } from '../api.js';
 import React, { useState } from 'react';
 import { UserCheck, Shield, Lock, Copy, Check, Search, AlertCircle, Clock, CheckCircle, XCircle, Loader2, FileBadge, ArrowLeft, Eye, EyeOff, ChevronDown, ChevronUp } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
@@ -345,7 +346,7 @@ export default function HelperApplicationScreen() {
     };
 
     try {
-      const response = await fetch('/api/helper/apply', {
+      const response = await apiFetch('/api/helper/apply', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -395,7 +396,7 @@ export default function HelperApplicationScreen() {
     setCheckingStatus(true);
 
     try {
-      const response = await fetch('/api/helper/status', {
+      const response = await apiFetch('/api/helper/status', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: statusUsername.trim(), password: statusPassword }),
